@@ -86,7 +86,11 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private val askPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
             if (res[Manifest.permission.RECEIVE_SMS] == false || res[Manifest.permission.SEND_SMS] == false) {
-                toast("Sin permiso de SMS la app no puede funcionar")
+                if (TrackerStore.webOn(this)) {
+                    toast("Seguimiento web activo: funciona sin SMS. Los comandos por SMS quedan desactivados.")
+                } else {
+                    toast("Sin permiso de SMS no hay comandos ni alarmas. Activa el seguimiento web en Ajustes para trabajar sin SMS.")
+                }
             }
             if (hasLocation()) setupMyLocation()
         }
@@ -127,6 +131,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         }
         findViewById<View>(R.id.tileFence).setOnClickListener { showFenceMenu() }
         findViewById<View>(R.id.tileRoute).setOnClickListener { openDirections() }
+        findViewById<ImageButton>(R.id.btnStatus).setOnClickListener { showStatus() }
         findViewById<ImageButton>(R.id.fabVehicle).setOnClickListener { centerVehicle() }
         findViewById<ImageButton>(R.id.fabMe).setOnClickListener { centerMe() }
         val btnMenu = findViewById<ImageButton>(R.id.btnMenu)
@@ -191,9 +196,13 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         pm.menuInflater.inflate(R.menu.main, pm.menu)
         pm.menu.findItem(R.id.menu_live)?.title =
             if (TrackerStore.webLiveOn(this)) "Detener seguimiento en vivo" else "Seguir en vivo (web)"
+        pm.menu.findItem(R.id.menu_sms)?.title =
+            if (hasSms()) "Comandos SMS activos" else "Activar comandos SMS"
         pm.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.menu_live -> toggleLive()
+                R.id.menu_sms -> if (hasSms()) toast("Los comandos por SMS ya están activos")
+                else askPermissions.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
                 R.id.menu_fence -> showFenceMenu()
                 R.id.menu_settings -> startActivity(Intent(this, SettingsActivity::class.java))
                 R.id.menu_last_reply -> showLastReply()
@@ -231,6 +240,52 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             }
         }
         refreshText()
+    }
+
+    /** Globo de estado del equipo, como el que muestra el panel del proveedor. */
+    @Suppress("DEPRECATION")
+    private fun showStatus() {
+        val ctx = this
+        val id = TrackerStore.currentId(this)
+        val st = TrackerStore.status(this, id)
+        val view = layoutInflater.inflate(R.layout.dialog_tracker_status, null)
+        fun field(rid: Int): TextView = view.findViewById(rid)
+
+        field(R.id.tvStateBattery).text = st?.battery ?: "Sin dato"
+        field(R.id.tvStateSignal).text = st?.signal ?: "Sin dato"
+        field(R.id.tvStateAcc).text = st?.acc ?: "Sin dato"
+        field(R.id.tvStateVoltage).text = st?.voltage ?: "Sin dato"
+        field(R.id.tvStateAddress).text = st?.address ?: "Sin dato"
+        field(R.id.tvStateMeta).text = if (st == null)
+            "Todavía no hay datos de estado. Pide la ubicación o espera al sondeo del panel."
+        else "Fuente: ${st.source} · ${fmtFull.format(Date(st.at))}"
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Estado · ${TrackerStore.name(this, id)}")
+            .setView(view)
+            .setPositiveButton("Cerrar", null)
+            .show()
+
+        // Si ni el panel ni el SMS dieron la dirección, se intenta geocodificar
+        // con la última posición conocida (puede fallar sin datos móviles).
+        if (st != null && st.address.isNullOrBlank()) {
+            TrackerStore.history(this, id).lastOrNull()?.let { last ->
+                field(R.id.tvStateAddress).text = "Buscando…"
+                Thread {
+                    val found = try {
+                        android.location.Geocoder(ctx, Locale("es"))
+                            .getFromLocation(last.lat, last.lon, 1)
+                            ?.firstOrNull()?.getAddressLine(0)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    runOnUiThread {
+                        if (dialog.isShowing) field(R.id.tvStateAddress).text =
+                            found ?: "No disponible (el panel no envió la dirección)"
+                    }
+                }.start()
+            }
+        }
     }
 
     // ---------- Mapa ----------
@@ -552,15 +607,23 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
     // ---------- Permisos ----------
 
+    private fun hasSms(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+
     private fun hasLocation(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun requestNeededPermissions() {
+        // Con seguimiento web activo la app funciona sin SMS: no lo pedimos al abrir.
         val needed = mutableListOf(
-            Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS,
             Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION
         )
+        if (!TrackerStore.webOn(this)) {
+            needed.add(Manifest.permission.SEND_SMS)
+            needed.add(Manifest.permission.RECEIVE_SMS)
+        }
         if (Build.VERSION.SDK_INT >= 33) needed.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED

@@ -205,6 +205,34 @@ object TrackerStore {
         e.apply()
     }
 
+    // ---------- Estado del equipo (batería, señal, ACC, tensión, dirección) ----------
+
+    fun setStatus(ctx: Context, s: TrackerStatus, id: String = currentId(ctx)) =
+        p(ctx, id).edit()
+            .putString("stBattery", s.battery)
+            .putString("stSignal", s.signal)
+            .putString("stAcc", s.acc)
+            .putString("stVoltage", s.voltage)
+            .putString("stAddress", s.address)
+            .putString("stSource", s.source)
+            .putLong("stAt", s.at)
+            .apply()
+
+    fun status(ctx: Context, id: String = currentId(ctx)): TrackerStatus? {
+        val sp = p(ctx, id)
+        val at = sp.getLong("stAt", 0L)
+        if (at == 0L) return null
+        return TrackerStatus(
+            battery = sp.getString("stBattery", null),
+            signal = sp.getString("stSignal", null),
+            acc = sp.getString("stAcc", null),
+            voltage = sp.getString("stVoltage", null),
+            address = sp.getString("stAddress", null),
+            source = sp.getString("stSource", "") ?: "",
+            at = at
+        )
+    }
+
     // ---------- Solicitudes y respuestas ----------
 
     fun lastRequestAt(ctx: Context, id: String = currentId(ctx)): Long = p(ctx, id).getLong("lastRequestAt", 0L)

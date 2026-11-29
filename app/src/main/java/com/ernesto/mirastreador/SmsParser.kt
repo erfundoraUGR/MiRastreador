@@ -71,6 +71,46 @@ object SmsParser {
         alarms.firstOrNull { it.first.containsMatchIn(body) }?.second
 
     /**
+     * Estado del equipo cuando el SMS lo incluye (formatos habituales GT06/TK):
+     * "Battery: 85%, Signal: 18, ACC: ON, Power: 4.12V, Address: Habana".
+     * Los campos que no vengan se dejan a null; no se inventan valores.
+     */
+    fun status(body: String): TrackerStatus? {
+        fun capture(re: Regex): String? = re.find(body)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+
+        val battery = capture(Regex(
+            """(?:battery|bater[ií]a|\bbat\b)[^0-9]{0,12}(\d{1,3}(?:\.\d+)?\s*%?)""",
+            RegexOption.IGNORE_CASE
+        ))
+        val signal = capture(Regex(
+            """(?:signal|señal|\bgsm\b)[^0-9]{0,12}(\d{1,2}(?:/\d{1,2})?)""",
+            RegexOption.IGNORE_CASE
+        ))
+        val acc = capture(Regex(
+            """(?:\bacc\b|ignition|contacto)[^a-z0-9]{0,10}[:=]?\s*(on|off|encendido|apagado|1|0)""",
+            RegexOption.IGNORE_CASE
+        ))
+        val voltage = capture(Regex(
+            """(?:volt(?:age)?|tensi[oó]n|\bpower\b)[^0-9]{0,12}(\d+(?:\.\d+)?\s*(?:mV|V)?)""",
+            RegexOption.IGNORE_CASE
+        ))
+        val address = capture(Regex(
+            """(?:address|direcci[oó]n|location)\s*[:=]\s*([^\r\n]+)""",
+            RegexOption.IGNORE_CASE
+        ))
+
+        val s = TrackerStatus(
+            battery = TrackerStatus.battery(battery),
+            signal = TrackerStatus.signal(signal),
+            acc = TrackerStatus.acc(acc),
+            voltage = TrackerStatus.voltage(voltage),
+            address = TrackerStatus.address(address),
+            source = "SMS"
+        )
+        return if (s.hasData()) s else null
+    }
+
+    /**
      * Saldo de la SIM en respuestas como "Saldo Principal 25.32 CUP" o "Balance: 12,50".
      * Exige un espacio o ":" antes de la cifra para no confundir "balance123456".
      */

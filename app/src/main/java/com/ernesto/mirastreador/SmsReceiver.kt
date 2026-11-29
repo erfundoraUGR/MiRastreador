@@ -20,6 +20,7 @@ class SmsReceiver : BroadcastReceiver() {
         val name = TrackerStore.name(ctx, id)
 
         TrackerStore.setLastReply(ctx, body, now, id)
+        SmsParser.status(body)?.let { TrackerStore.setStatus(ctx, it, id) }
         // El rastreador respondió: se reanuda el seguimiento si estaba pausado
         TrackerStore.setMisses(ctx, 0, id)
         if (TrackerStore.autoPaused(ctx, id)) TrackerStore.setAutoPaused(ctx, false, id)

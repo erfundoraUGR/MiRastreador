@@ -46,7 +46,7 @@ object WebTrack {
     )
 
     private data class LoginResult(val ok: Boolean, val detail: String)
-    private data class FetchResult(val pos: Position?, val diag: String)
+    private data class FetchResult(val pos: Position?, val diag: String, val status: TrackerStatus? = null)
 
     private val sessions = mutableMapOf<String, Session>()
     private val pwdVariants = mutableMapOf<String, String>()
@@ -216,6 +216,12 @@ object WebTrack {
     /** Pide la posición actual al panel. Null si falla o si falta configuración. */
     fun fetch(ctx: Context, id: String): Position? = fetchInternal(ctx, id).pos
 
+    /** Posición y estado del equipo en una sola consulta. */
+    fun fetchWithStatus(ctx: Context, id: String): Pair<Position?, TrackerStatus?> {
+        val r = fetchInternal(ctx, id)
+        return r.pos to r.status
+    }
+
     private fun fetchInternal(ctx: Context, id: String): FetchResult {
         val user = TrackerStore.webUser(ctx, id)
         val pass = TrackerStore.webPass(ctx, id)
@@ -254,7 +260,7 @@ object WebTrack {
             }
 
             val pos = parse(res.body)
-            if (pos != null) return FetchResult(pos, "")
+            if (pos != null) return FetchResult(pos, "", parseStatus(res.body))
         }
         Log.w(TAG, "Sin posición web para $id: $lastDiag")
         return FetchResult(null, lastDiag.ifBlank { "El panel no devolvió datos." })
@@ -304,6 +310,66 @@ object WebTrack {
             return Position(lat, lon, speed, deviceTime, System.currentTimeMillis())
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo interpretar la respuesta del panel: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Estado del equipo en la misma fila de la respuesta. Según el firmware los
+     * nombres vienen en inglés o en pinyin; se prueban todos y solo se guarda lo
+     * que el panel devolvió realmente (nada inventado).
+     */
+    private fun parseStatus(body: String): TrackerStatus? {
+        val start = body.indexOf('{')
+        val end = body.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            val obj = JSONObject(body.substring(start, end + 1))
+            val key = obj.optJSONObject("key")
+            val records = obj.optJSONArray("records") ?: return null
+            val row = records.opt(0) ?: return null
+
+            fun index(vararg names: String): Int {
+                if (key == null || row !is JSONArray) return -1
+                for (name in names) {
+                    val i = key.optInt(name, -1)
+                    if (i in 0 until row.length()) return i
+                }
+                return -1
+            }
+            fun value(vararg names: String): Any? {
+                if (row is JSONObject) {
+                    for (name in names) {
+                        val v = row.opt(name)
+                        if (v != null && v != JSONObject.NULL) return v
+                    }
+                    return null
+                }
+                val i = index(*names)
+                return if (i >= 0 && row is JSONArray) row.opt(i) else null
+            }
+
+            val s = TrackerStatus(
+                battery = TrackerStatus.battery(
+                    value("dianchi", "battery", "bat", "batteryLevel", "dianliang", "electricity")
+                ),
+                signal = TrackerStatus.signal(
+                    value("xinhao", "signal", "gsm", "signalLevel", "signalStrength")
+                ),
+                acc = TrackerStatus.acc(
+                    value("acc", "accStatus", "accstate", "ignition", "key", "switch", "kaiguan")
+                ),
+                voltage = TrackerStatus.voltage(
+                    value("dianya", "dianyaV", "voltage", "volt", "power", "v")
+                ),
+                address = TrackerStatus.address(
+                    value("dizhi", "address", "addr", "location", "place", "position")
+                ),
+                source = "panel"
+            )
+            if (s.hasData()) s else null
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo interpretar el estado del panel: ${e.message}")
             null
         }
     }
