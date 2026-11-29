@@ -184,6 +184,9 @@ object TrackerStore {
     // ---------- Seguimiento web (sin SMS, vía la cuenta del panel del rastreador) ----------
 
     fun webOn(ctx: Context, id: String = currentId(ctx)): Boolean = p(ctx, id).getBoolean("webOn", false)
+    fun webLiveOn(ctx: Context, id: String = currentId(ctx)): Boolean = p(ctx, id).getBoolean("webLive", false)
+    fun setWebLive(ctx: Context, v: Boolean, id: String = currentId(ctx)) =
+        p(ctx, id).edit().putBoolean("webLive", v).apply()
     fun webUser(ctx: Context, id: String = currentId(ctx)): String = p(ctx, id).getString("webUser", "") ?: ""
     fun webPass(ctx: Context, id: String = currentId(ctx)): String = p(ctx, id).getString("webPass", "") ?: ""
     fun webUserId(ctx: Context, id: String = currentId(ctx)): String = p(ctx, id).getString("webUserId", "") ?: ""
@@ -192,13 +195,14 @@ object TrackerStore {
         ctx: Context, on: Boolean, user: String, pass: String, userId: String,
         id: String = currentId(ctx)
     ) {
-        p(ctx, id).edit()
+        val e = p(ctx, id).edit()
             .putBoolean("webOn", on)
             .putString("webUser", user.trim())
             .putString("webPass", pass.trim())
             .putString("webUserId", userId.trim())
             .remove("webMds")
-            .apply()
+        if (!on) e.putBoolean("webLive", false) // apagar el panel apaga también el modo en vivo
+        e.apply()
     }
 
     // ---------- Solicitudes y respuestas ----------

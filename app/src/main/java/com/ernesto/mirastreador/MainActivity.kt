@@ -57,6 +57,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private lateinit var chipWait: TextView
     private lateinit var chipVigil: TextView
     private lateinit var chipBalance: TextView
+    private lateinit var chipLive: TextView
     private var offlineApplied = false
 
     private var meOverlay: MyLocationNewOverlay? = null
@@ -72,15 +73,6 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         override fun run() {
             refreshText()
             handler.postDelayed(this, 5_000)
-        }
-    }
-
-    // Seguimiento web: solo mientras la pantalla está visible y está activado en Ajustes
-    private val webFetching = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val webTicker = object : Runnable {
-        override fun run() {
-            pollWeb()
-            handler.postDelayed(this, WEB_POLL_MS)
         }
     }
 
@@ -117,6 +109,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         chipWait = findViewById(R.id.chipWait)
         chipVigil = findViewById(R.id.chipVigil)
         chipBalance = findViewById(R.id.chipBalance)
+        chipLive = findViewById(R.id.chipLive)
 
         offlineApplied = MapSetup.apply(this, map)
         map.setMultiTouchControls(true)
@@ -142,6 +135,11 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         chipVigil.setOnClickListener { confirmStopVigil() }
 
         AutoTrackWorker.migrateLegacy(this)
+        WebTrackWorker.scheduleAll(this)
+        // Si el usuario dejó el modo en vivo activo, lo restauramos al abrir la app.
+        if (TrackerStore.webLiveOn(this) && Alerts.allowed(this)) {
+            try { LiveTrackService.start(this) } catch (_: Exception) {}
+        }
         handleTrackerIntent(intent)
 
         requestNeededPermissions()
@@ -176,7 +174,6 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         )
         refreshMap(center = false)
         handler.post(ticker)
-        handler.post(webTicker)
     }
 
     override fun onPause() {
@@ -184,29 +181,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         map.onPause()
         meOverlay?.disableMyLocation()
         handler.removeCallbacks(ticker)
-        handler.removeCallbacks(webTicker)
         try { unregisterReceiver(updateReceiver) } catch (_: Exception) {}
-    }
-
-    /** Consulta el panel web del rastreador en un hilo aparte (si está activado) y actualiza el mapa. */
-    private fun pollWeb() {
-        val id = TrackerStore.currentId(this)
-        if (!TrackerStore.webOn(this, id)) return
-        if (!webFetching.compareAndSet(false, true)) return // ya hay una consulta en curso
-        Thread {
-            try {
-                val pos = WebTrack.fetch(this, id)
-                if (pos != null) {
-                    TrackerStore.add(this, pos, id)
-                    runOnUiThread {
-                        refreshMap(center = false)
-                        refreshText()
-                    }
-                }
-            } finally {
-                webFetching.set(false)
-            }
-        }.start()
     }
 
     // ---------- Menú ----------
@@ -214,8 +189,11 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private fun showMenu(anchor: View) {
         val pm = PopupMenu(this, anchor)
         pm.menuInflater.inflate(R.menu.main, pm.menu)
+        pm.menu.findItem(R.id.menu_live)?.title =
+            if (TrackerStore.webLiveOn(this)) "Detener seguimiento en vivo" else "Seguir en vivo (web)"
         pm.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                R.id.menu_live -> toggleLive()
                 R.id.menu_fence -> showFenceMenu()
                 R.id.menu_settings -> startActivity(Intent(this, SettingsActivity::class.java))
                 R.id.menu_last_reply -> showLastReply()
@@ -223,6 +201,36 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             true
         }
         pm.show()
+    }
+
+    /** Activa o detiene el sondeo del panel con la pantalla apagada. Sin SMS. */
+    private fun toggleLive() {
+        val id = TrackerStore.currentId(this)
+        if (TrackerStore.webLiveOn(this, id)) {
+            TrackerStore.setWebLive(this, false, id)
+            LiveTrackService.stop(this)
+            toast("Seguimiento en vivo detenido")
+        } else {
+            if (!TrackerStore.webOn(this, id) || TrackerStore.webUserId(this, id).isBlank()) {
+                toast("Configura primero el seguimiento web en Ajustes y pulsa «Probar conexión»")
+                startActivity(Intent(this, SettingsActivity::class.java))
+                return
+            }
+            if (!Alerts.allowed(this)) {
+                toast("Permite las notificaciones para mantener el seguimiento en vivo")
+                askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                return
+            }
+            TrackerStore.setWebLive(this, true, id)
+            try {
+                LiveTrackService.start(this)
+                toast("En vivo: consultando el panel cada ${LiveTrackService.INTERVAL_MS / 1000} s")
+            } catch (e: Exception) {
+                TrackerStore.setWebLive(this, false, id)
+                toast("Android no permitió iniciar el servicio: ${e.message}")
+            }
+        }
+        refreshText()
     }
 
     // ---------- Mapa ----------
@@ -343,6 +351,12 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             chip(chipVigil, "Vigilancia activa · hasta ${fmtHour.format(Date(TrackerStore.vigilUntil(this, id)))}",
                 "#FDECEA", "#B42318", R.drawable.ic_shield)
         } else chipVigil.visibility = View.GONE
+
+        // Seguimiento en vivo del panel web
+        if (TrackerStore.webLiveOn(this, id) && TrackerStore.webOn(this, id)) {
+            chip(chipLive, "En vivo · cada ${LiveTrackService.INTERVAL_MS / 1000} s",
+                "#E8EFFC", "#1F4FB0", null)
+        } else chipLive.visibility = View.GONE
 
         // Seguimiento automático
         val auto = TrackerStore.autoMinutes(this)
@@ -558,7 +572,6 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
     companion object {
         private const val DAY_MS = 24L * 60 * 60 * 1000
-        private const val WEB_POLL_MS = 7_000L
         private val ACCENT = Color.parseColor("#2E6BE6")
     }
 }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/menu_live" android:title="Seguir en vivo" />
     <item android:id="@+id/menu_fence" android:title="Zona segura" />
     <item android:id="@+id/menu_last_reply" android:title="Último SMS recibido" />
     <item android:id="@+id/menu_settings" android:title="Configuración" />

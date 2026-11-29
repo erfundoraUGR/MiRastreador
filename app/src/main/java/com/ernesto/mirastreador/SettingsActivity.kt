@@ -360,6 +360,11 @@ class SettingsActivity : SecureActivity() {
         )
 
         AutoTrackWorker.schedule(this, trackerId)
+        WebTrackWorker.scheduleAll(this)
+        if (!swWeb.isChecked && TrackerStore.webLiveOn(this, trackerId)) {
+            TrackerStore.setWebLive(this, false, trackerId)
+            LiveTrackService.stop(this)
+        }
         TrackerWidget.updateAll(this)
         if (!quiet) {
             toast("Configuración guardada")

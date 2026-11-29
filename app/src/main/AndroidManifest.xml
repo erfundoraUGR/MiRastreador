@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:allowBackup="true"
@@ -46,6 +48,12 @@
             android:exported="false"
             android:parentActivityName=".MainActivity"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Modo en vivo: consulta al panel del proveedor con la app cerrada -->
+        <service
+            android:name=".LiveTrackService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Recibe los SMS aunque la app esté cerrada -->
         <receiver

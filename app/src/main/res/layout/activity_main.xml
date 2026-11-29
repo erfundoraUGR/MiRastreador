@@ -223,6 +223,7 @@
                 app:chipSpacingHorizontal="8dp"
                 app:chipSpacingVertical="8dp">
 
+                <TextView android:id="@+id/chipLive" style="@style/StatusChip" />
                 <TextView android:id="@+id/chipVigil" style="@style/StatusChip" />
                 <TextView android:id="@+id/chipFence" style="@style/StatusChip" />
                 <TextView android:id="@+id/chipAuto" style="@style/StatusChip" />
