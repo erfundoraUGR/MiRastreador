@@ -19,7 +19,8 @@ import java.util.TimeZone
  * Flujo verificado con una captura real de red (nov 2026):
  *  1. GET /Skins/DefaultIndex/ -> cookie domainIndex=0
  *  2. POST /LoginByUser.aspx?method=loginSystem con domainIndex=0, userName=IMEI y
- *     pwd=MD5(MD5(clave)). Responde 200 con ASP.NET_SessionId y el "mds" en el cuerpo.
+ *     pwd=clave (12 caracteres en la captura real; se prueban varias variantes).
+ *     Responde 200 con ASP.NET_SessionId y el "mds" en el cuerpo.
  *  3. GET /TrackService.aspx?method=getUserAndGpsInfoByIDsUtc con
  *     Cookie: domainIndex=1; ASP.NET_SessionId=... y callback=startTrack.
  */
@@ -48,7 +49,8 @@ object WebTrack {
     private data class FetchResult(val pos: Position?, val diag: String)
 
     private val sessions = mutableMapOf<String, Session>()
-    private val mdsRe = Regex("""mds=([a-zA-Z0-9_-]+)""")
+    private val pwdVariants = mutableMapOf<String, String>()
+    private val mdsRe = Regex("""mds["'=:\s]+([a-zA-Z0-9_-]{16,64})""")
 
     private fun session(id: String): Session = sessions.getOrPut(id) { Session() }
 
@@ -67,8 +69,10 @@ object WebTrack {
             conn.readTimeout = TIMEOUT_MS
             conn.requestMethod = if (postBody != null) "POST" else "GET"
             conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             conn.setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
             if (referer != null) conn.setRequestProperty("Referer", referer)
+            if (postBody != null) conn.setRequestProperty("Origin", BASE)
             if (cookieOverride != null) {
                 conn.setRequestProperty("Cookie", cookieOverride)
             } else if (id != null) {
@@ -109,17 +113,48 @@ object WebTrack {
         }
     }
 
-    /** Igual que el formulario del panel: pwd = MD5(MD5(contraseña)). */
     private fun md5(s: String): String {
         val digest = java.security.MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(Locale.US, it) }
+    }
+
+    /**
+     * El panel envía pwd con 12 caracteres (verificado en la captura y en el
+     * Content-Length del POST), no un MD5 de 32. Se prueban los formatos habituales
+     * y se queda el que acepte el servidor.
+     */
+    private fun pwdCandidates(pass: String): List<Pair<String, String>> = listOf(
+        "plano" to pass,
+        "md5" to md5(pass),
+        "md5x2" to md5(md5(pass)),
+        "md5[12]" to md5(pass).take(12),
+        "md5x2[12]" to md5(md5(pass)).take(12)
+    ).distinctBy { it.second }
+
+    private fun loginWithCandidates(id: String, user: String, pass: String): LoginResult {
+        // Si ya sabemos qué formato aceptó el panel, lo probamos primero para no
+        // hacer varios logins seguidos (algunos paneles bloquean la cuenta).
+        val preferred = pwdVariants[id]
+        var last = LoginResult(false, "")
+        val tried = mutableListOf<String>()
+        val candidates = pwdCandidates(pass).sortedBy { if (it.first == preferred) 0 else 1 }
+        for ((label, pwd) in candidates) {
+            tried += label
+            val r = login(id, user, pwd, label)
+            if (r.ok) {
+                pwdVariants[id] = label
+                return r
+            }
+            last = r
+        }
+        return LoginResult(false, "${last.detail} (probado: ${tried.joinToString(", ")})")
     }
 
     private fun clearSession(id: String) {
         sessions.remove(id)
     }
 
-    private fun login(id: String, user: String, pass: String): LoginResult {
+    private fun login(id: String, user: String, pwd: String, variant: String): LoginResult {
         val s = session(id)
         s.cookies.clear()
         s.mds = null
@@ -136,7 +171,7 @@ object WebTrack {
             "pwd_" to "",
             "loginType" to "USER",
             "loginUrl" to LOGIN_PAGE,
-            "pwd" to md5(md5(pass)),
+            "pwd" to pwd,
             "timeZone" to "-4",
             "language" to "en",
             "checkPwd" to "1",
@@ -155,25 +190,27 @@ object WebTrack {
         res.cookies.forEach { s.cookies[it.key] = it.value }
         s.cookies["domainIndex"] = "1"
 
-        val detail = "HTTP ${res.status}; cookies=${s.cookies.keys.sorted()}; cuerpo=${res.body.take(220)}"
-        if (res.body.contains("loginError", ignoreCase = true)) {
-            Log.w(TAG, "Login rechazado para $id: $detail")
-            clearSession(id)
-            return LoginResult(false, "El panel rechazó el login. $detail")
-        }
+        val detail = "HTTP ${res.status}; cookies=${s.cookies.keys.sorted()}; cuerpo=${res.body.take(400)}"
 
+        // Si el cuerpo trae un mds válido, el login funcionó: que aparezca la cadena
+        // "loginError" en algún script no debe contarlo como fallo.
         val mds = mdsRe.find(res.location ?: "")?.groupValues?.get(1)
             ?: mdsRe.find(res.finalUrl)?.groupValues?.get(1)
             ?: mdsRe.find(res.body)?.groupValues?.get(1)
 
-        if (mds == null) {
-            Log.w(TAG, "Login sin mds para $id: $detail")
-            clearSession(id)
-            return LoginResult(false, "El login entró pero no devolvió el mds. $detail")
+        if (mds != null) {
+            s.mds = mds
+            return LoginResult(true, variant)
         }
 
-        s.mds = mds
-        return LoginResult(true, "")
+        val rejected = res.body.contains("loginError", ignoreCase = true)
+        Log.w(TAG, "Login fallido (${if (rejected) "rechazado" else "sin mds"}, pwd=$variant) para $id: $detail")
+        clearSession(id)
+        return LoginResult(
+            false,
+            if (rejected) "El panel rechazó el login. $detail"
+            else "El login entró pero no devolvió el mds. $detail"
+        )
     }
 
     /** Pide la posición actual al panel. Null si falla o si falta configuración. */
@@ -187,7 +224,7 @@ object WebTrack {
             return FetchResult(null, "Faltan datos: completa usuario (IMEI), contraseña y user_id.")
 
         if (session(id).mds == null) {
-            val lr = login(id, user, pass)
+            val lr = loginWithCandidates(id, user, pass)
             if (!lr.ok) return FetchResult(null, lr.detail)
         }
 
@@ -209,7 +246,7 @@ object WebTrack {
             ) {
                 clearSession(id)
                 if (attempt == 0) {
-                    val lr = login(id, user, pass)
+                    val lr = loginWithCandidates(id, user, pass)
                     if (lr.ok) return@repeat
                     return FetchResult(null, "La sesión caducó y no se pudo renovar: ${lr.detail}")
                 }
@@ -306,13 +343,16 @@ object WebTrack {
 
         return try {
             clearSession(id)
-            val lr = login(id, user, pass)
+            val lr = loginWithCandidates(id, user, pass)
             if (!lr.ok) return "No se pudo iniciar sesión: ${lr.detail}"
 
             val r = fetchInternal(ctx, id)
             val pos = r.pos
                 ?: return "Sesión iniciada, pero no llegó una posición válida: ${r.diag}"
-            String.format(Locale.US, "Conexión correcta. Posición: %.5f, %.5f", pos.lat, pos.lon)
+            String.format(
+                Locale.US, "Conexión correcta (pwd=%s). Posición: %.5f, %.5f",
+                lr.detail, pos.lat, pos.lon
+            )
         } catch (e: Exception) {
             "Error de red: ${e.message}"
         }
