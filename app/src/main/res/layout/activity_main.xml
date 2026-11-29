@@ -30,6 +30,7 @@
             android:background="@drawable/bg_icon_soft">
 
             <ImageView
+                android:id="@+id/ivVehicle"
                 android:layout_width="22dp"
                 android:layout_height="22dp"
                 android:layout_gravity="center"

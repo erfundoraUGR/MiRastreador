@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="250dp"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_card"
+    android:elevation="6dp"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/tvStateTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/space_grotesk_semibold"
+        android:text="Estado del vehículo"
+        android:textColor="#2E6BE6"
+        android:textSize="13sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:fontFamily="@font/inter"
+        android:text="Batería"
+        android:textColor="#5B6670"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/tvStateBattery"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/inter_semibold"
+        android:text="—"
+        android:textColor="#17202A"
+        android:textSize="13sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFamily="@font/inter"
+        android:text="Señal GSM"
+        android:textColor="#5B6670"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/tvStateSignal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/inter_semibold"
+        android:text="—"
+        android:textColor="#17202A"
+        android:textSize="13sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFamily="@font/inter"
+        android:text="Estado de ACC"
+        android:textColor="#5B6670"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/tvStateAcc"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/inter_semibold"
+        android:text="—"
+        android:textColor="#17202A"
+        android:textSize="13sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFamily="@font/inter"
+        android:text="Tensión de red"
+        android:textColor="#5B6670"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/tvStateVoltage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/inter_semibold"
+        android:text="—"
+        android:textColor="#17202A"
+        android:textSize="13sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFamily="@font/inter"
+        android:text="Dirección"
+        android:textColor="#5B6670"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/tvStateAddress"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/inter_semibold"
+        android:text="—"
+        android:textColor="#17202A"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/tvStateMeta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:fontFamily="@font/inter"
+        android:text=""
+        android:textColor="#5B6670"
+        android:textSize="10sp" />
+
+</LinearLayout>

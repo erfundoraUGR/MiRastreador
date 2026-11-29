@@ -17,6 +17,7 @@ import android.os.Looper
 import android.text.format.DateUtils
 import android.view.View
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +36,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Overlay
+import org.osmdroid.views.overlay.infowindow.InfoWindow
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
@@ -58,9 +60,11 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private lateinit var chipVigil: TextView
     private lateinit var chipBalance: TextView
     private lateinit var chipLive: TextView
+    private lateinit var ivVehicle: ImageView
     private var offlineApplied = false
 
     private var meOverlay: MyLocationNewOverlay? = null
+    private var vehicleMarker: Marker? = null
     private val dynamic = mutableListOf<Overlay>()
 
     private val es = Locale("es")
@@ -114,6 +118,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         chipVigil = findViewById(R.id.chipVigil)
         chipBalance = findViewById(R.id.chipBalance)
         chipLive = findViewById(R.id.chipLive)
+        ivVehicle = findViewById(R.id.ivVehicle)
 
         offlineApplied = MapSetup.apply(this, map)
         map.setMultiTouchControls(true)
@@ -138,6 +143,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         btnMenu.setOnClickListener { showMenu(btnMenu) }
         findViewById<View>(R.id.nameArea).setOnClickListener { showTrackerPicker() }
         chipVigil.setOnClickListener { confirmStopVigil() }
+        applyVehicleIcon()
 
         AutoTrackWorker.migrateLegacy(this)
         WebTrackWorker.scheduleAll(this)
@@ -166,6 +172,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private fun handleTrackerIntent(i: Intent?) {
         val id = i?.getStringExtra(Alerts.EXTRA_TRACKER) ?: return
         TrackerStore.setCurrent(this, id)
+        if (::ivVehicle.isInitialized) applyVehicleIcon()
     }
 
     override fun onResume() {
@@ -201,8 +208,12 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         pm.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.menu_live -> toggleLive()
-                R.id.menu_sms -> if (hasSms()) toast("Los comandos por SMS ya están activos")
-                else askPermissions.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
+                R.id.menu_icon -> chooseVehicleIcon()
+                R.id.menu_raw -> showRawPanel()
+                R.id.menu_sms -> {
+                    if (hasSms()) toast("Los comandos por SMS ya están activos")
+                    else askPermissions.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
+                }
                 R.id.menu_fence -> showFenceMenu()
                 R.id.menu_settings -> startActivity(Intent(this, SettingsActivity::class.java))
                 R.id.menu_last_reply -> showLastReply()
@@ -210,6 +221,59 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             true
         }
         pm.show()
+    }
+
+    private fun smallVehicleIcon(icon: String) = when (icon) {
+        "moto" -> R.drawable.ic_moto_outline
+        "bike" -> R.drawable.ic_bike_outline
+        else -> R.drawable.ic_car_outline
+    }
+
+    private fun pinVehicleIcon(icon: String) = when (icon) {
+        "moto" -> R.drawable.pin_moto
+        "bike" -> R.drawable.pin_bike
+        else -> R.drawable.pin_vehicle
+    }
+
+    private fun applyVehicleIcon() {
+        val icon = smallVehicleIcon(TrackerStore.vehicleIcon(this, TrackerStore.currentId(this)))
+        ivVehicle.setImageResource(icon)
+        findViewById<ImageButton>(R.id.fabVehicle).setImageResource(icon)
+    }
+
+    private fun chooseVehicleIcon() {
+        val id = TrackerStore.currentId(this)
+        val labels = arrayOf("Coche", "Motocicleta", "Bicicleta")
+        val values = arrayOf("car", "moto", "bike")
+        val current = values.indexOf(TrackerStore.vehicleIcon(this, id)).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Icono del vehículo")
+            .setSingleChoiceItems(labels, current) { d, which ->
+                TrackerStore.setVehicleIcon(this, values[which], id)
+                applyVehicleIcon()
+                refreshMap(center = false)
+                d.dismiss()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showRawPanel() {
+        val raw = TrackerStore.webRaw(this, TrackerStore.currentId(this))
+        val tv = TextView(this).apply {
+            text = if (raw.isNullOrBlank())
+                "Todavía no hay respuesta del panel. Activa el seguimiento web y espera un sondeo."
+            else raw
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(24, 12, 24, 12)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this)
+            .setTitle("Última respuesta del panel")
+            .setView(scroll)
+            .setPositiveButton("Cerrar", null)
+            .show()
     }
 
     /** Activa o detiene el sondeo del panel con la pantalla apagada. Sin SMS. */
@@ -242,13 +306,23 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         refreshText()
     }
 
-    /** Globo de estado del equipo, como el que muestra el panel del proveedor. */
-    @Suppress("DEPRECATION")
+    /** El icono ⓘ abre el globo encima del vehículo; si no hay posición, abre el diálogo. */
     private fun showStatus() {
+        val marker = vehicleMarker
+        if (marker != null) {
+            map.controller.animateTo(marker.position)
+            marker.showInfoWindow()
+        } else {
+            showStatusDialog()
+        }
+    }
+
+    /** Rellena el globo o el diálogo con los datos que realmente envió el dispositivo. */
+    @Suppress("DEPRECATION")
+    private fun bindStatus(view: View, id: String) {
         val ctx = this
-        val id = TrackerStore.currentId(this)
         val st = TrackerStore.status(this, id)
-        val view = layoutInflater.inflate(R.layout.dialog_tracker_status, null)
+        val last = TrackerStore.history(this, id).lastOrNull()
         fun field(rid: Int): TextView = view.findViewById(rid)
 
         field(R.id.tvStateBattery).text = st?.battery ?: "Sin dato"
@@ -256,36 +330,43 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         field(R.id.tvStateAcc).text = st?.acc ?: "Sin dato"
         field(R.id.tvStateVoltage).text = st?.voltage ?: "Sin dato"
         field(R.id.tvStateAddress).text = st?.address ?: "Sin dato"
-        field(R.id.tvStateMeta).text = if (st == null)
-            "Todavía no hay datos de estado. Pide la ubicación o espera al sondeo del panel."
-        else "Fuente: ${st.source} · ${fmtFull.format(Date(st.at))}"
+        field(R.id.tvStateMeta).text = when {
+            st == null && last == null ->
+                "Todavía no hay datos. Pide la ubicación o espera al sondeo del panel."
+            st == null ->
+                "El panel no envió estos campos. Usa «Ver datos del panel» en el menú."
+            else -> "Fuente: ${st.source} · ${fmtFull.format(Date(st.at))}"
+        }
 
-        val dialog = AlertDialog.Builder(this)
+        // Si ni el panel ni el SMS dieron la dirección, se intenta geocodificar
+        // con la última posición conocida (puede fallar sin datos móviles).
+        if (st != null && st.address.isNullOrBlank() && last != null) {
+            field(R.id.tvStateAddress).text = "Buscando…"
+            Thread {
+                val found = try {
+                    android.location.Geocoder(ctx, Locale("es"))
+                        .getFromLocation(last.lat, last.lon, 1)
+                        ?.firstOrNull()?.getAddressLine(0)
+                } catch (_: Exception) {
+                    null
+                }
+                runOnUiThread {
+                    if (view.isAttachedToWindow) field(R.id.tvStateAddress).text =
+                        found ?: "No disponible (el panel no envió la dirección)"
+                }
+            }.start()
+        }
+    }
+
+    private fun showStatusDialog() {
+        val id = TrackerStore.currentId(this)
+        val view = layoutInflater.inflate(R.layout.dialog_tracker_status, null)
+        bindStatus(view, id)
+        AlertDialog.Builder(this)
             .setTitle("Estado · ${TrackerStore.name(this, id)}")
             .setView(view)
             .setPositiveButton("Cerrar", null)
             .show()
-
-        // Si ni el panel ni el SMS dieron la dirección, se intenta geocodificar
-        // con la última posición conocida (puede fallar sin datos móviles).
-        if (st != null && st.address.isNullOrBlank()) {
-            TrackerStore.history(this, id).lastOrNull()?.let { last ->
-                field(R.id.tvStateAddress).text = "Buscando…"
-                Thread {
-                    val found = try {
-                        android.location.Geocoder(ctx, Locale("es"))
-                            .getFromLocation(last.lat, last.lon, 1)
-                            ?.firstOrNull()?.getAddressLine(0)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    runOnUiThread {
-                        if (dialog.isShowing) field(R.id.tvStateAddress).text =
-                            found ?: "No disponible (el panel no envió la dirección)"
-                    }
-                }.start()
-            }
-        }
     }
 
     // ---------- Mapa ----------
@@ -293,6 +374,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private fun refreshMap(center: Boolean) {
         map.overlays.removeAll(dynamic)
         dynamic.clear()
+        vehicleMarker = null
 
         TrackerStore.fence(this)?.let { dynamic.add(fenceOverlay(it)) }
 
@@ -314,10 +396,22 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             }
             val m = Marker(map)
             m.position = GeoPoint(last.lat, last.lon)
-            m.setIcon(ContextCompat.getDrawable(this, R.drawable.pin_vehicle))
+            m.setIcon(ContextCompat.getDrawable(this,
+                pinVehicleIcon(TrackerStore.vehicleIcon(this, TrackerStore.currentId(this)))))
             m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
             m.title = TrackerStore.name(this)
-            m.snippet = fmtFull.format(Date(last.deviceTime)) + " · " + speedText(last)
+            m.snippet = speedText(last)
+            m.infoWindow = object : InfoWindow(R.layout.view_status_bubble, map) {
+                override fun onOpen(item: Any?) {
+                    val id = TrackerStore.currentId(this@MainActivity)
+                    mView.findViewById<TextView>(R.id.tvStateTitle).text =
+                        "${TrackerStore.name(this@MainActivity)} · ${fmtFull.format(Date(last.deviceTime))}"
+                    bindStatus(mView, id)
+                }
+
+                override fun onClose() {}
+            }
+            vehicleMarker = m
             dynamic.add(m)
             if (center) map.controller.animateTo(m.position)
         }

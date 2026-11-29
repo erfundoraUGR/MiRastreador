@@ -187,6 +187,17 @@ object TrackerStore {
     fun webLiveOn(ctx: Context, id: String = currentId(ctx)): Boolean = p(ctx, id).getBoolean("webLive", false)
     fun setWebLive(ctx: Context, v: Boolean, id: String = currentId(ctx)) =
         p(ctx, id).edit().putBoolean("webLive", v).apply()
+
+    /** Última respuesta cruda del panel: sirve para diagnosticar los campos de estado. */
+    fun setWebRaw(ctx: Context, body: String, id: String = currentId(ctx)) =
+        p(ctx, id).edit().putString("webRaw", body.take(20_000)).apply()
+    fun webRaw(ctx: Context, id: String = currentId(ctx)): String? = p(ctx, id).getString("webRaw", null)
+
+    /** Icono elegido para el vehículo en el mapa: car, moto o bike. */
+    fun vehicleIcon(ctx: Context, id: String = currentId(ctx)): String =
+        p(ctx, id).getString("vehicleIcon", "car") ?: "car"
+    fun setVehicleIcon(ctx: Context, icon: String, id: String = currentId(ctx)) =
+        p(ctx, id).edit().putString("vehicleIcon", icon).apply()
     fun webUser(ctx: Context, id: String = currentId(ctx)): String = p(ctx, id).getString("webUser", "") ?: ""
     fun webPass(ctx: Context, id: String = currentId(ctx)): String = p(ctx, id).getString("webPass", "") ?: ""
     fun webUserId(ctx: Context, id: String = currentId(ctx)): String = p(ctx, id).getString("webUserId", "") ?: ""

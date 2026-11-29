@@ -260,7 +260,10 @@ object WebTrack {
             }
 
             val pos = parse(res.body)
-            if (pos != null) return FetchResult(pos, "", parseStatus(res.body))
+            if (pos != null) {
+                TrackerStore.setWebRaw(ctx, res.body, id)
+                return FetchResult(pos, "", parseStatus(res.body))
+            }
         }
         Log.w(TAG, "Sin posición web para $id: $lastDiag")
         return FetchResult(null, lastDiag.ifBlank { "El panel no devolvió datos." })
