@@ -46,13 +46,20 @@ object WebTrack {
     )
 
     private data class LoginResult(val ok: Boolean, val detail: String)
-    private data class FetchResult(val pos: Position?, val diag: String, val status: TrackerStatus? = null)
+    data class FetchResult(
+        val pos: Position?, val diag: String, val status: TrackerStatus? = null,
+        val device: DeviceInfo? = null, val raw: String = ""
+    )
 
+    /** Error de red (no culpar a la contraseña ni probar 5 variantes). */
+    class NetworkException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+    private val sessionLock = Any()
     private val sessions = mutableMapOf<String, Session>()
     private val pwdVariants = mutableMapOf<String, String>()
     private val mdsRe = Regex("""mds["'=:\s]+([a-zA-Z0-9_-]{16,64})""")
 
-    private fun session(id: String): Session = sessions.getOrPut(id) { Session() }
+    private fun session(id: String): Session = synchronized(sessionLock) { sessions.getOrPut(id) { Session() } }
 
     private fun request(
         url: String,
@@ -76,7 +83,7 @@ object WebTrack {
             if (cookieOverride != null) {
                 conn.setRequestProperty("Cookie", cookieOverride)
             } else if (id != null) {
-                val jar = session(id).cookies
+                val jar = synchronized(sessionLock) { session(id).cookies.toMap() }
                 if (jar.isNotEmpty()) {
                     conn.setRequestProperty(
                         "Cookie",
@@ -108,6 +115,8 @@ object WebTrack {
                 }
             }
             return HttpResponse(body, status, jar, conn.getHeaderField("Location"), conn.url.toString())
+        } catch (e: java.io.IOException) {
+            throw NetworkException("Sin conexión con el panel: ${e.message}", e)
         } finally {
             conn.disconnect()
         }
@@ -118,11 +127,6 @@ object WebTrack {
         return digest.joinToString("") { "%02x".format(Locale.US, it) }
     }
 
-    /**
-     * El panel envía pwd con 12 caracteres (verificado en la captura y en el
-     * Content-Length del POST), no un MD5 de 32. Se prueban los formatos habituales
-     * y se queda el que acepte el servidor.
-     */
     private fun pwdCandidates(pass: String): List<Pair<String, String>> = listOf(
         "plano" to pass,
         "md5" to md5(pass),
@@ -131,18 +135,27 @@ object WebTrack {
         "md5x2[12]" to md5(md5(pass)).take(12)
     ).distinctBy { it.second }
 
-    private fun loginWithCandidates(id: String, user: String, pass: String): LoginResult {
-        // Si ya sabemos qué formato aceptó el panel, lo probamos primero para no
-        // hacer varios logins seguidos (algunos paneles bloquean la cuenta).
-        val preferred = pwdVariants[id]
+    private fun loginWithCandidates(ctx: Context, id: String, user: String, pass: String): LoginResult {
+        val preferred = TrackerStore.pwdVariant(ctx, id)
+            ?.takeIf { it.isNotBlank() }
+            ?: pwdVariants[id]
         var last = LoginResult(false, "")
         val tried = mutableListOf<String>()
-        val candidates = pwdCandidates(pass).sortedBy { if (it.first == preferred) 0 else 1 }
+        val all = pwdCandidates(pass)
+        val preferredEntry = all.firstOrNull { it.first == preferred }
+        val candidates = if (preferredEntry != null) listOf(preferredEntry) + all.filter { it.first != preferred } else all
         for ((label, pwd) in candidates) {
             tried += label
-            val r = login(id, user, pwd, label)
+            val r = try {
+                login(id, user, pwd, label)
+            } catch (e: NetworkException) {
+                // Un fallo de red no significa que la contraseña sea incorrecta:
+                // probar las otras variantes solo generaría retraso y bloqueos.
+                return LoginResult(false, e.message ?: "Error de red")
+            }
             if (r.ok) {
                 pwdVariants[id] = label
+                TrackerStore.setPwdVariant(ctx, label, id)
                 return r
             }
             last = r
@@ -150,21 +163,30 @@ object WebTrack {
         return LoginResult(false, "${last.detail} (probado: ${tried.joinToString(", ")})")
     }
 
-    private fun clearSession(id: String) {
-        sessions.remove(id)
+    private fun clearSession(id: String) = synchronized(sessionLock) { sessions.remove(id) }
+
+    /** Tras restaurar una copia se descartan las cookies y la contraseña aprendida anteriores. */
+    fun clearAllSessions(ctx: Context) {
+        synchronized(sessionLock) {
+            sessions.clear()
+            pwdVariants.clear()
+        }
+        TrackerStore.ids(ctx).forEach { TrackerStore.setPwdVariant(ctx, "", it) }
     }
 
     private fun login(id: String, user: String, pwd: String, variant: String): LoginResult {
         val s = session(id)
-        s.cookies.clear()
-        s.mds = null
+        synchronized(sessionLock) {
+            s.cookies.clear()
+            s.mds = null
+        }
 
         // La visita inicial deja domainIndex=0. Esa es la única cookie que el navegador
         // envía en el POST; mandar un ASP.NET_SessionId propio impide que el servidor
         // emita la suya y el login se contabiliza como fallido.
         val init = request(LOGIN_PAGE)
-        init.cookies.forEach { s.cookies[it.key] = it.value }
-        s.cookies["domainIndex"] = "0"
+        init.cookies.forEach { (k, v) -> synchronized(sessionLock) { s.cookies[k] = v } }
+        synchronized(sessionLock) { s.cookies["domainIndex"] = "0" }
 
         val form = listOf(
             "userName" to user,
@@ -187,8 +209,8 @@ object WebTrack {
             cookieOverride = "domainIndex=0", // exactamente lo que envía el navegador
             followRedirects = false // para poder leer Location si el panel responde 302
         )
-        res.cookies.forEach { s.cookies[it.key] = it.value }
-        s.cookies["domainIndex"] = "1"
+        res.cookies.forEach { (k, v) -> synchronized(sessionLock) { s.cookies[k] = v } }
+        synchronized(sessionLock) { s.cookies["domainIndex"] = "1" }
 
         val detail = "HTTP ${res.status}; cookies=${s.cookies.keys.sorted()}; cuerpo=${res.body.take(400)}"
 
@@ -199,7 +221,7 @@ object WebTrack {
             ?: mdsRe.find(res.body)?.groupValues?.get(1)
 
         if (mds != null) {
-            s.mds = mds
+            synchronized(sessionLock) { s.mds = mds }
             return LoginResult(true, variant)
         }
 
@@ -222,15 +244,19 @@ object WebTrack {
         return r.pos to r.status
     }
 
-    private fun fetchInternal(ctx: Context, id: String): FetchResult {
-        val user = TrackerStore.webUser(ctx, id)
-        val pass = TrackerStore.webPass(ctx, id)
-        val userId = TrackerStore.webUserId(ctx, id)
+    /** Consulta completa: posición, estado, ficha del equipo y respuesta cruda. */
+    fun fetchFull(ctx: Context, id: String): FetchResult = fetchInternal(ctx, id)
+
+    private fun fetchInternal(ctx: Context, id: String): FetchResult = fetchInternal(
+        ctx, id, TrackerStore.webUser(ctx, id), TrackerStore.webPass(ctx, id), TrackerStore.webUserId(ctx, id)
+    )
+
+    private fun fetchInternal(ctx: Context, id: String, user: String, pass: String, userId: String): FetchResult {
         if (user.isBlank() || pass.isBlank() || userId.isBlank())
             return FetchResult(null, "Faltan datos: completa usuario (IMEI), contraseña y user_id.")
 
         if (session(id).mds == null) {
-            val lr = loginWithCandidates(id, user, pass)
+            val lr = loginWithCandidates(ctx, id, user, pass)
             if (!lr.ok) return FetchResult(null, lr.detail)
         }
 
@@ -252,7 +278,7 @@ object WebTrack {
             ) {
                 clearSession(id)
                 if (attempt == 0) {
-                    val lr = loginWithCandidates(id, user, pass)
+                    val lr = loginWithCandidates(ctx, id, user, pass)
                     if (lr.ok) return@repeat
                     return FetchResult(null, "La sesión caducó y no se pudo renovar: ${lr.detail}")
                 }
@@ -262,7 +288,7 @@ object WebTrack {
             val pos = parse(res.body)
             if (pos != null) {
                 TrackerStore.setWebRaw(ctx, res.body, id)
-                return FetchResult(pos, "", parseStatus(res.body))
+                return FetchResult(pos, "", parseStatus(res.body), parseDevice(res.body), res.body)
             }
         }
         Log.w(TAG, "Sin posición web para $id: $lastDiag")
@@ -382,11 +408,50 @@ object WebTrack {
                 address = TrackerStatus.address(
                     value("dizhi", "address", "addr", "describe", "location", "place", "position")
                 ),
+                mileage = value("mileage", "licheng", "miles", "totalKm", "odometer")?.toString()?.trim()?.takeIf { it.isNotBlank() },
+                accuracy = value("accuracy", "gpsAccuracy", "precision", "jindu")?.toString()?.trim()?.takeIf { it.isNotBlank() },
+                positioning = value("positioning", "posMode", "positionMode", "locateMode", "定位模式")?.toString()?.trim()?.takeIf { it.isNotBlank() },
                 source = "panel"
             )
             if (s.hasData()) s else null
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo interpretar el estado del panel: ${e.message}")
+            null
+        }
+    }
+
+    /** Campos de la ficha del equipo que realmente devolvió el panel. */
+    private fun parseDevice(body: String): DeviceInfo? {
+        val start = body.indexOf('{')
+        val end = body.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            val root = JSONObject(body.substring(start, end + 1))
+            val obj = root.optJSONObject("device") ?: root.optJSONObject("info")
+                ?: root.optJSONObject("userInfo") ?: root
+            val key = root.optJSONObject("key")
+            val records = root.optJSONArray("records")
+            val row = records?.opt(0)
+            val out = JSONObject()
+
+            fun add(name: String, v: Any?) {
+                val s = v?.toString()?.trim().takeUnless { it.isNullOrBlank() } ?: return
+                if (s != "null" && !out.has(name)) out.put(name, s.take(120))
+            }
+            val deviceNames = listOf(
+                "imei", "deviceId", "sim", "iccid", "plateNumber", "plate", "vin", "model",
+                "expire_date", "expireDate", "userName", "user_name", "authList", "phone", "contact"
+            )
+            deviceNames.forEach { name ->
+                add(name, obj.opt(name))
+                if (key != null && row is JSONArray) {
+                    val i = key.optInt(name, -1)
+                    if (i in 0 until row.length()) add(name, row.opt(i))
+                }
+                if (row is JSONObject) add(name, row.opt(name))
+            }
+            if (out.length() == 0) null else DeviceInfo(out)
+        } catch (_: Exception) {
             null
         }
     }
@@ -417,19 +482,23 @@ object WebTrack {
     }
 
     /** Botón "Probar conexión": login + consulta real, con el motivo del fallo. */
-    fun test(ctx: Context, id: String): String {
-        val user = TrackerStore.webUser(ctx, id)
-        val pass = TrackerStore.webPass(ctx, id)
-        val userId = TrackerStore.webUserId(ctx, id)
+    fun test(ctx: Context, id: String): String = test(ctx, id,
+        TrackerStore.webUser(ctx, id), TrackerStore.webPass(ctx, id), TrackerStore.webUserId(ctx, id))
+
+    /**
+     * Prueba con credenciales todavía no guardadas (las del formulario de Ajustes).
+     * No modifica la configuración existente si la prueba falla.
+     */
+    fun test(ctx: Context, id: String, user: String, pass: String, userId: String): String {
         if (user.isBlank() || pass.isBlank() || userId.isBlank())
             return "Faltan datos: completa usuario (IMEI), contraseña y user_id."
 
         return try {
             clearSession(id)
-            val lr = loginWithCandidates(id, user, pass)
+            val lr = loginWithCandidates(ctx, id, user, pass)
             if (!lr.ok) return "No se pudo iniciar sesión: ${lr.detail}"
 
-            val r = fetchInternal(ctx, id)
+            val r = fetchInternal(ctx, id, user, pass, userId)
             val pos = r.pos
                 ?: return "Sesión iniciada, pero no llegó una posición válida: ${r.diag}"
             String.format(

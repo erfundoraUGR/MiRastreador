@@ -7,9 +7,13 @@ import org.json.JSONObject
 /** Copia de seguridad completa (rastreadores, historial, zonas, comandos y ajustes) en un JSON. */
 object Backup {
 
+    /** Claves que no se escriben en el archivo de copia: contraseñas del usuario. */
+    private val SECRET_KEYS = setOf("password", "webPass")
+
     private fun dump(sp: SharedPreferences): JSONObject {
         val o = JSONObject()
         for ((k, v) in sp.all) {
+            if (k in SECRET_KEYS) continue
             val e = JSONObject()
             when (v) {
                 is String -> { e.put("t", "s"); e.put("v", v) }
@@ -62,6 +66,12 @@ object Backup {
         val settings = root.getJSONObject("settings")
         val trackers = root.getJSONObject("trackers")
 
+        // Las contraseñas no viajan en la copia: se conservan las de este teléfono.
+        val secrets = TrackerStore.ids(ctx).associateWith { id ->
+            val sp = ctx.getSharedPreferences(TrackerStore.prefsName(id), Context.MODE_PRIVATE)
+            SECRET_KEYS.mapNotNull { k -> sp.getString(k, null)?.let { k to it } }.toMap()
+        }
+
         // Detener tareas y borrar los datos actuales
         TrackerStore.ids(ctx).forEach { id ->
             AutoTrackWorker.cancel(ctx, id)
@@ -73,11 +83,30 @@ object Backup {
         val keys = trackers.keys()
         while (keys.hasNext()) {
             val id = keys.next()
-            load(ctx.getSharedPreferences(TrackerStore.prefsName(id), Context.MODE_PRIVATE), trackers.getJSONObject(id))
+            val sp = ctx.getSharedPreferences(TrackerStore.prefsName(id), Context.MODE_PRIVATE)
+            load(sp, trackers.getJSONObject(id))
+            val kept = secrets[id].orEmpty().toMutableMap()
+            SECRET_KEYS.forEach { k ->
+                if (trackers.getJSONObject(id).has(k)) kept.remove(k)
+            }
+            if (kept.isNotEmpty()) {
+                val e = sp.edit()
+                kept.forEach { (k, v) -> e.putString(k, v) }
+                e.commit()
+            }
         }
         TrackerStore.setFlag(ctx, "workMigrated3")
-        TrackerStore.ids(ctx).forEach { TrackerStore.setVigilUntil(ctx, 0L, it) }
+        WebTrack.clearAllSessions(ctx)
+        LiveTrackService.stop(ctx)
+        TrackerStore.ids(ctx).forEach {
+            TrackerStore.setVigilUntil(ctx, 0L, it)
+            TrackerStore.setWebFails(ctx, 0, it)
+            TrackerStore.setWebLastError(ctx, "", it)
+            TrackerStore.setBatteryLow(ctx, false, it)
+        }
         AutoTrackWorker.scheduleAll(ctx)
+        WebTrackWorker.scheduleAll(ctx)
+        TrackerWidget.updateAll(ctx)
         return trackers.length()
     }
 }

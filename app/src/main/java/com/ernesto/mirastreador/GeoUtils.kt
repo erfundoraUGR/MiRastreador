@@ -51,8 +51,10 @@ object GeoUtils {
     }
 
     private fun csv(list: List<Position>): String {
-        val f = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val sb = StringBuilder("fecha_hora_local,latitud,longitud,velocidad_kmh\n")
+        // Misma zona horaria que el GPX (UTC) para que ambos archivos cuadren.
+        val f = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        f.timeZone = TimeZone.getTimeZone("UTC")
+        val sb = StringBuilder("fecha_hora_utc,latitud,longitud,velocidad_kmh\n")
         list.forEach {
             sb.append(String.format(Locale.US, "%s,%.6f,%.6f,%.1f\n", f.format(Date(it.deviceTime)), it.lat, it.lon, it.speedKmh))
         }

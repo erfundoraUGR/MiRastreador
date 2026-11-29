@@ -31,7 +31,8 @@ class VigilanceWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             return Result.success()
         }
 
-        SmsSender.send(ctx, Commands.text(ctx, "locate", id), id)
+        if (TrackerStore.webOn(ctx, id)) WebSync.sync(ctx, id, allowInfo = false)
+        else SmsSender.send(ctx, Commands.text(ctx, "locate", id), id)
         enqueueNext(ctx, id, ExistingWorkPolicy.APPEND_OR_REPLACE)
         return Result.success()
     }
@@ -44,7 +45,10 @@ class VigilanceWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             val wasActive = active(ctx, id)
             val until = System.currentTimeMillis() + TrackerStore.vigilDuration(ctx, id) * 60_000L
             TrackerStore.setVigilUntil(ctx, until, id)
-            if (sendNow) SmsSender.send(ctx, Commands.text(ctx, "locate", id), id)
+            if (sendNow) {
+                if (TrackerStore.webOn(ctx, id)) WebSync.sync(ctx, id, allowInfo = false)
+                else SmsSender.send(ctx, Commands.text(ctx, "locate", id), id)
+            }
             enqueueNext(ctx, id, ExistingWorkPolicy.REPLACE)
             if (!wasActive) {
                 Alerts.info(ctx, "Modo vigilancia activado · ${TrackerStore.name(ctx, id)}",

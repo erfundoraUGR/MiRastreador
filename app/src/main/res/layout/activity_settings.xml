@@ -241,6 +241,19 @@
 
             <TextView android:id="@+id/tvBalance" style="@style/CardHint" />
 
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="Avisar si la batería baja de % (0 = no avisar)">
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/etBatteryMin"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="number" />
+            </com.google.android.material.textfield.TextInputLayout>
+
             <TextView style="@style/FieldLabel" android:text="Zona segura" />
             <TextView android:id="@+id/tvFence" style="@style/CardHint" />
 

@@ -23,10 +23,17 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Compilar
+      - name: Comprobar/tests
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          gradle assembleDebug --stacktrace
+          gradle testDebugUnitTest --stacktrace
+
+      - name: Análisis lint (informativo)
+        continue-on-error: true
+        run: gradle lintDebug --continue
+
+      - name: Compilar
+        run: gradle assembleDebug --stacktrace
 
       - name: Renombrar APK
         run: cp app/build/outputs/apk/debug/app-debug.apk MiRastreador.apk

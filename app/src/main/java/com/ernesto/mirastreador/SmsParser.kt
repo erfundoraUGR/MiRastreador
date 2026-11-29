@@ -137,12 +137,15 @@ object SmsParser {
         return cal.timeInMillis
     }
 
-    /** Compara dos números de teléfono por sus últimos 8 dígitos (ignora +53, espacios, etc.). */
+    /** Compara números completos; solo se tolera el prefijo del país (+53, 0053…). */
     fun sameNumber(a: String?, b: String?): Boolean {
-        val da = a?.filter { it.isDigit() } ?: return false
-        val db = b?.filter { it.isDigit() } ?: return false
+        var da = a?.filter { it.isDigit() } ?: return false
+        var db = b?.filter { it.isDigit() } ?: return false
         if (da.isEmpty() || db.isEmpty()) return false
-        val n = minOf(8, da.length, db.length)
-        return da.takeLast(n) == db.takeLast(n)
+        if (da.startsWith("0053")) da = da.removePrefix("0053")
+        if (db.startsWith("0053")) db = db.removePrefix("0053")
+        if (da.startsWith("53") && da.length > 10) da = da.removePrefix("53")
+        if (db.startsWith("53") && db.length > 10) db = db.removePrefix("53")
+        return da == db || (da.length >= 10 && db.length >= 10 && da.takeLast(10) == db.takeLast(10))
     }
 }

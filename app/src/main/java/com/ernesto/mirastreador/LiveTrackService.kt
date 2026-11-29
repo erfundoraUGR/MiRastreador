@@ -26,18 +26,26 @@ class LiveTrackService : Service() {
     private lateinit var thread: HandlerThread
     private lateinit var handler: Handler
     private var started = false
+    private var failures = 0
 
     private val tick = object : Runnable {
         override fun run() {
             val id = TrackerStore.currentId(this@LiveTrackService)
-            if (!TrackerStore.webLiveOn(this@LiveTrackService) ||
+            if (!TrackerStore.webLiveOn(this@LiveTrackService, id) ||
                 !TrackerStore.webOn(this@LiveTrackService, id)
             ) {
                 stopSelf()
                 return
             }
-            WebSync.sync(this@LiveTrackService, id)
-            handler.postDelayed(this, INTERVAL_MS)
+            // Solo el servicio sondea mientras el vivo está activo: el worker se salta.
+            val r = WebSync.sync(this@LiveTrackService, id)
+            failures = r.failCount
+            val delay = if (r.ok) INTERVAL_MS else WebSync.backoffMs(failures)
+            try {
+                startForeground(NOTIF_ID, notification(r.ok, r.reason))
+            } catch (_: Exception) {
+            }
+            handler.postDelayed(this, delay)
         }
     }
 
@@ -45,10 +53,16 @@ class LiveTrackService : Service() {
         super.onCreate()
         thread = HandlerThread("web-live").apply { start() }
         handler = Handler(thread.looper)
-        startForeground(NOTIF_ID, notification())
+        startForeground(NOTIF_ID, notification(true, ""))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            val id = TrackerStore.currentId(this)
+            TrackerStore.setWebLive(this, false, id)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!started) {
             started = true
             handler.post(tick) // primera consulta inmediata
@@ -64,7 +78,7 @@ class LiveTrackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun notification(): android.app.Notification {
+    private fun notification(ok: Boolean, reason: String): android.app.Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL) == null) {
@@ -79,11 +93,18 @@ class LiveTrackService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, LiveTrackService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val text = if (ok) "Consultando el panel cada ${INTERVAL_MS / 1000} s"
+        else "Sin conexión: reintentando. ${reason.take(60)}"
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("Mi Rastreador · en vivo")
-            .setContentText("Consultando el panel cada ${INTERVAL_MS / 1000} s")
+            .setContentTitle(if (ok) "Mi Rastreador · en vivo" else "Mi Rastreador · reconectando")
+            .setContentText(text)
             .setContentIntent(open)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Detener", stop)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
@@ -93,6 +114,7 @@ class LiveTrackService : Service() {
         private const val CHANNEL = "web_live"
         private const val NOTIF_ID = 77
         const val INTERVAL_MS = 45_000L
+        const val ACTION_STOP = "com.ernesto.mirastreador.STOP_LIVE"
 
         fun start(ctx: Context) {
             ContextCompat.startForegroundService(ctx, Intent(ctx, LiveTrackService::class.java))

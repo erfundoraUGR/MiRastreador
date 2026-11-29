@@ -3,6 +3,8 @@ package com.ernesto.mirastreador
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -10,6 +12,8 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.ImageButton
 import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
@@ -24,7 +28,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Recorridos día a día, con resumen y exportación. */
+/** Recorridos día a día, con resumen, reproducción local y exportación. */
 class HistoryActivity : SecureActivity() {
 
     private lateinit var map: MapView
@@ -36,7 +40,11 @@ class HistoryActivity : SecureActivity() {
     private lateinit var listView: ListView
     private lateinit var btnPrev: ImageButton
     private lateinit var btnNext: ImageButton
+    private lateinit var btnPlay: ImageButton
+    private lateinit var seekPlay: SeekBar
+    private lateinit var tvPlayTime: TextView
 
+    private var allPositions: List<Position> = emptyList()
     private var days: List<String> = emptyList()
     private var dayIndex = 0
     private var dayPositions: List<Position> = emptyList()
@@ -45,6 +53,23 @@ class HistoryActivity : SecureActivity() {
     private val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val dayFmt = SimpleDateFormat("EEEE d 'de' MMMM", es)
     private val timeFmt = SimpleDateFormat("HH:mm", es)
+
+    private val playHandler = Handler(Looper.getMainLooper())
+    private var playIndex = -1
+    private var playMarker: Marker? = null
+    private var changingSeek = false
+    private val playTick = object : Runnable {
+        override fun run() {
+            if (playIndex < 0 || dayPositions.isEmpty()) return
+            playIndex++
+            if (playIndex >= dayPositions.size) {
+                stopPlayback()
+                return
+            }
+            showPlayPosition()
+            playHandler.postDelayed(this, 250L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,14 +87,27 @@ class HistoryActivity : SecureActivity() {
         listView = findViewById(R.id.list)
         btnPrev = findViewById(R.id.btnPrev)
         btnNext = findViewById(R.id.btnNext)
+        btnPlay = findViewById(R.id.btnPlay)
+        seekPlay = findViewById(R.id.seekPlay)
+        tvPlayTime = findViewById(R.id.tvPlayTime)
 
         MapSetup.apply(this, map)
         map.setMultiTouchControls(true)
         map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
         map.controller.setZoom(15.0)
 
-        btnPrev.setOnClickListener { if (dayIndex > 0) { dayIndex--; showDay() } }
-        btnNext.setOnClickListener { if (dayIndex < days.size - 1) { dayIndex++; showDay() } }
+        btnPrev.setOnClickListener { if (dayIndex > 0) { stopPlayback(); dayIndex--; showDay() } }
+        btnNext.setOnClickListener { if (dayIndex < days.size - 1) { stopPlayback(); dayIndex++; showDay() } }
+        btnPlay.setOnClickListener { togglePlayback() }
+        seekPlay.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || dayPositions.isEmpty()) return
+                playIndex = progress.coerceIn(0, dayPositions.size - 1)
+                showPlayPosition()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { changingSeek = true }
+            override fun onStopTrackingTouch(sb: SeekBar?) { changingSeek = false }
+        })
         listView.setOnItemClickListener { _, _, pos, _ ->
             val p = dayPositions[dayPositions.size - 1 - pos]
             map.controller.setZoom(17.0)
@@ -79,7 +117,7 @@ class HistoryActivity : SecureActivity() {
     }
 
     override fun onResume() { super.onResume(); map.onResume() }
-    override fun onPause() { super.onPause(); map.onPause() }
+    override fun onPause() { super.onPause(); stopPlayback(); map.onPause() }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.history, menu)
@@ -93,8 +131,7 @@ class HistoryActivity : SecureActivity() {
                 exportDialog(dayPositions, "recorrido_" + keyFmt.format(Date(dayPositions.first().deviceTime)))
             }
             R.id.menu_export_all -> {
-                val all = TrackerStore.history(this)
-                if (all.isNotEmpty()) exportDialog(all, "historial_completo")
+                if (allPositions.isNotEmpty()) exportDialog(allPositions, "historial_completo")
             }
             else -> return super.onOptionsItemSelected(item)
         }
@@ -102,8 +139,8 @@ class HistoryActivity : SecureActivity() {
     }
 
     private fun load() {
-        val all = TrackerStore.history(this)
-        days = all.map { keyFmt.format(Date(it.deviceTime)) }.distinct().sorted()
+        allPositions = TrackerStore.history(this)
+        days = allPositions.map { keyFmt.format(Date(it.deviceTime)) }.distinct().sorted()
         dayIndex = days.size - 1
         showDay()
     }
@@ -115,10 +152,12 @@ class HistoryActivity : SecureActivity() {
             tvStatCount.text = "0"; tvStatDist.text = "–"; tvStatSpeed.text = "–"
             setArrow(btnPrev, false); setArrow(btnNext, false)
             listView.adapter = null
+            stopPlayback()
             return
         }
         val key = days[dayIndex]
-        dayPositions = TrackerStore.history(this).filter { keyFmt.format(Date(it.deviceTime)) == key }
+        // El historial ya está en memoria: no se vuelve a parsear por cada día.
+        dayPositions = allPositions.filter { keyFmt.format(Date(it.deviceTime)) == key }
 
         tvDay.text = dayFmt.format(Date(dayPositions.first().deviceTime)).replaceFirstChar { it.uppercase() }
         tvRange.text = timeFmt.format(Date(dayPositions.first().deviceTime)) + " – " +
@@ -131,6 +170,10 @@ class HistoryActivity : SecureActivity() {
         tvStatSpeed.text = String.format(Locale.US, "%.0f", dayPositions.maxOf { it.speedKmh })
 
         listView.adapter = PositionAdapter(dayPositions.reversed())
+        seekPlay.max = (dayPositions.size - 1).coerceAtLeast(0)
+        seekPlay.progress = 0
+        tvPlayTime.text = timeFmt.format(Date(dayPositions.first().deviceTime))
+        stopPlayback()
         drawMap()
     }
 
@@ -141,6 +184,7 @@ class HistoryActivity : SecureActivity() {
 
     private fun drawMap() {
         map.overlays.clear()
+        playMarker = null
         val points = dayPositions.map { GeoPoint(it.lat, it.lon) }
         if (points.size > 1) {
             val line = Polyline()
@@ -150,27 +194,34 @@ class HistoryActivity : SecureActivity() {
             line.outlinePaint.strokeCap = Paint.Cap.ROUND
             map.overlays.add(line)
         }
-        dayPositions.forEachIndexed { i, p ->
+        // Como máximo 150 marcadores, decimados, más el punto final.
+        val dots = dayPositions.dropLast(1)
+        val step = maxOf(1, (dots.size + 149) / 150)
+        dots.filterIndexed { i, _ -> i % step == 0 }.forEach { p ->
             val m = Marker(map)
             m.position = GeoPoint(p.lat, p.lon)
             m.title = timeFmt.format(Date(p.deviceTime))
             m.snippet = String.format(Locale.US, "%.1f km/h", p.speedKmh)
-            if (i < dayPositions.size - 1) {
-                val icon = if (i == 0) R.drawable.dot_green else R.drawable.dot_blue
-                m.setIcon(ContextCompat.getDrawable(this, icon))
-                m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            } else {
-                m.setIcon(ContextCompat.getDrawable(this, R.drawable.pin_vehicle))
-                m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-            }
+            m.setIcon(ContextCompat.getDrawable(this, R.drawable.dot_blue))
+            m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            map.overlays.add(m)
+        }
+        dayPositions.lastOrNull()?.let { p ->
+            val m = Marker(map)
+            m.position = GeoPoint(p.lat, p.lon)
+            m.title = timeFmt.format(Date(p.deviceTime))
+            m.setIcon(ContextCompat.getDrawable(this, R.drawable.pin_vehicle))
+            m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
             map.overlays.add(m)
         }
         map.invalidate()
 
         map.post {
-            val small = points.size < 2 || GeoUtils.distance(
-                dayPositions.minOf { it.lat }, dayPositions.minOf { it.lon },
-                dayPositions.maxOf { it.lat }, dayPositions.maxOf { it.lon }) < 150
+            if (points.isEmpty()) return@post
+            // Distancia real entre el primero y el último, no min/max como esquinas.
+            val first = dayPositions.first()
+            val last = dayPositions.last()
+            val small = points.size < 2 || GeoUtils.distance(first.lat, first.lon, last.lat, last.lon) < 150f
             if (small) {
                 map.controller.setZoom(17.0)
                 map.controller.setCenter(points.last())
@@ -180,11 +231,55 @@ class HistoryActivity : SecureActivity() {
         }
     }
 
+    // ---------- Reproducción ----------
+
+    private fun togglePlayback() {
+        if (playHandler.hasCallbacks(playTick)) {
+            stopPlayback()
+            return
+        }
+        if (dayPositions.isEmpty()) return
+        if (playIndex < 0 || playIndex >= dayPositions.size - 1) playIndex = 0
+        btnPlay.setImageResource(android.R.drawable.ic_media_pause)
+        playMarker = Marker(map).apply {
+            setIcon(ContextCompat.getDrawable(this@HistoryActivity, R.drawable.pin_dot_accent))
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+        }
+        map.overlays.add(playMarker)
+        showPlayPosition()
+        playHandler.post(playTick)
+    }
+
+    private fun stopPlayback() {
+        playHandler.removeCallbacks(playTick)
+        btnPlay.setImageResource(android.R.drawable.ic_media_play)
+        playMarker?.let { map.overlays.remove(it) }
+        playMarker = null
+    }
+
+    private fun showPlayPosition() {
+        val p = dayPositions.getOrNull(playIndex) ?: return
+        val pos = GeoPoint(p.lat, p.lon)
+        playMarker?.position = pos
+        if (!changingSeek) seekPlay.progress = playIndex
+        tvPlayTime.text = timeFmt.format(Date(p.deviceTime)) + " · ${String.format(Locale.US, "%.0f", p.speedKmh)} km/h"
+        map.invalidate()
+    }
+
     private fun exportDialog(list: List<Position>, baseName: String) {
         AlertDialog.Builder(this)
             .setTitle("Exportar ${list.size} posiciones")
             .setItems(arrayOf("GPX (OsmAnd, Maps.me, Google Earth…)", "CSV (Excel, hojas de cálculo)")) { _, i ->
-                GeoUtils.share(this, list, baseName, asGpx = i == 0)
+                if (i == 1 && list.size > 5000) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Muchas posiciones")
+                        .setMessage("Se exportarán ${list.size} filas. Puede tardar un momento.")
+                        .setPositiveButton("Continuar") { _, _ -> GeoUtils.share(this, list, baseName, asGpx = false) }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                } else {
+                    GeoUtils.share(this, list, baseName, asGpx = i == 0)
+                }
             }
             .setNegativeButton("Cancelar", null)
             .show()

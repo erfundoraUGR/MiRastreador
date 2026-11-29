@@ -25,8 +25,10 @@ object Alerts {
     const val ID_FENCE = 3
     const val ID_VIGIL = 4
     const val ID_AUTO = 5
+    const val ID_STATUS = 6
 
     const val EXTRA_TRACKER = "trackerId"
+    const val ACTION_STOP_LIVE = "com.ernesto.mirastreador.ALERT_STOP_LIVE"
 
     private fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -71,12 +73,19 @@ object Alerts {
              trackerId: String = TrackerStore.currentId(ctx)) {
         if (!allowed(ctx)) return
         ensureChannels(ctx)
+        val locate = PendingIntent.getBroadcast(
+            ctx, notifId + 10,
+            Intent(ctx, AlertActionReceiver::class.java).setAction(AlertActionReceiver.ACTION_LOCATE)
+                .putExtra(EXTRA_TRACKER, trackerId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val n = NotificationCompat.Builder(ctx, CH_INFO)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openApp(ctx, trackerId))
+            .addAction(android.R.drawable.ic_menu_mylocation, "Ubicar", locate)
             .setAutoCancel(true)
             .build()
         // Un id distinto por rastreador para que no se pisen entre sí
@@ -88,6 +97,12 @@ object Alerts {
               trackerId: String = TrackerStore.currentId(ctx)): Boolean {
         if (!allowed(ctx)) return false
         ensureChannels(ctx)
+        val stop = PendingIntent.getBroadcast(
+            ctx, trackerId.hashCode(),
+            Intent(ctx, AlertActionReceiver::class.java).setAction(AlertActionReceiver.ACTION_STOP_LIVE)
+                .putExtra(EXTRA_TRACKER, trackerId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val n = NotificationCompat.Builder(ctx, CH_ALARM)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setColor(Color.parseColor("#C62828"))
@@ -98,9 +113,12 @@ object Alerts {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(openApp(ctx, trackerId))
+            .addAction(android.R.drawable.ic_media_pause, "Detener vivo", stop)
             .setAutoCancel(true)
             .build()
-        show(ctx, (System.currentTimeMillis() % 100000).toInt() + 100000, n)
+        // ID estable por tipo de alarma: las repetidas se sustituyen, no se apilan.
+        val stable = (title.hashCode() and 0x7FFFFFFF) % 100000 + 100000
+        show(ctx, stable, n)
         return true
     }
 

@@ -34,6 +34,7 @@ class SettingsActivity : SecureActivity() {
     private lateinit var etPass: EditText
     private lateinit var etSpeed: EditText
     private lateinit var etBalanceMin: EditText
+    private lateinit var etBatteryMin: EditText
     private lateinit var swWeb: SwitchMaterial
     private lateinit var etWebUser: EditText
     private lateinit var etWebPass: EditText
@@ -78,6 +79,7 @@ class SettingsActivity : SecureActivity() {
         etPass = findViewById(R.id.etPass)
         etSpeed = findViewById(R.id.etSpeed)
         etBalanceMin = findViewById(R.id.etBalanceMin)
+        etBatteryMin = findViewById(R.id.etBatteryMin)
         swWeb = findViewById(R.id.swWeb)
         etWebUser = findViewById(R.id.etWebUser)
         etWebPass = findViewById(R.id.etWebPass)
@@ -132,6 +134,8 @@ class SettingsActivity : SecureActivity() {
         etSpeed.setText(if (limit > 0) limit.toString() else "")
         val bmin = TrackerStore.balanceMin(this, trackerId)
         etBalanceMin.setText(if (bmin > 0) String.format(Locale.US, "%.2f", bmin) else "")
+        val pmin = TrackerStore.batteryMin(this, trackerId)
+        etBatteryMin.setText(if (pmin > 0) pmin.toString() else "")
         updateBalance()
         updateFence()
 
@@ -231,16 +235,18 @@ class SettingsActivity : SecureActivity() {
     // ---------- Seguimiento web ----------
 
     private fun testWeb() {
-        // Guarda primero lo que haya escrito, para probar exactamente esos valores.
-        TrackerStore.setWebConfig(
-            this, swWeb.isChecked,
-            etWebUser.text.toString(), etWebPass.text.toString(),
-            etWebUserId.text.toString(), trackerId
-        )
+        // Se prueba lo escrito sin sobrescribir la configuración guardada si falla.
+        val user = etWebUser.text.toString()
+        val pass = etWebPass.text.toString()
+        val userId = etWebUserId.text.toString()
+        val app = applicationContext
+        val activity = java.lang.ref.WeakReference(this)
         tvWebResult.text = "Probando…"
         Thread {
-            val result = WebTrack.test(this, trackerId)
-            runOnUiThread { tvWebResult.text = result }
+            val result = WebTrack.test(app, trackerId, user, pass, userId)
+            activity.get()?.runOnUiThread {
+                if (!isFinishing && !isDestroyed) tvWebResult.text = result
+            }
         }.start()
     }
 
@@ -284,7 +290,7 @@ class SettingsActivity : SecureActivity() {
 
     private fun saveBackup(uri: Uri) {
         try {
-            save(quiet = true)
+            // Exportar no debe guardar ediciones todavía no confirmadas del formulario.
             contentResolver.openOutputStream(uri)!!.use { it.write(Backup.export(this).toByteArray()) }
             toast("Copia guardada")
         } catch (e: Exception) {
@@ -352,6 +358,9 @@ class SettingsActivity : SecureActivity() {
         TrackerStore.setSpeedLimit(this, etSpeed.text.toString().trim().toIntOrNull() ?: 0, trackerId)
         TrackerStore.setBalanceMin(this,
             etBalanceMin.text.toString().trim().replace(',', '.').toDoubleOrNull() ?: 0.0, trackerId)
+        TrackerStore.setBatteryMin(this,
+            etBatteryMin.text.toString().trim().toIntOrNull()?.coerceIn(0, 100) ?: 0, trackerId)
+        TrackerStore.setBatteryLow(this, false, trackerId)
 
         TrackerStore.setWebConfig(
             this, swWeb.isChecked,

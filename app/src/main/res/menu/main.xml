@@ -3,6 +3,8 @@
     <item android:id="@+id/menu_live" android:title="Seguir en vivo" />
     <item android:id="@+id/menu_fence" android:title="Zona segura" />
     <item android:id="@+id/menu_last_reply" android:title="Último SMS recibido" />
+    <item android:id="@+id/menu_alarms" android:title="Registro de alarmas" />
+    <item android:id="@+id/menu_device" android:title="Ficha del dispositivo" />
     <item android:id="@+id/menu_icon" android:title="Icono del vehículo" />
     <item android:id="@+id/menu_raw" android:title="Ver datos del panel" />
     <item android:id="@+id/menu_sms" android:title="Activar comandos SMS" />

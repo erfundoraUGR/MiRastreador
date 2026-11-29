@@ -42,7 +42,13 @@ class AutoTrackWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
             TrackerStore.setMisses(ctx, 0, id)
         }
 
-        SmsSender.send(ctx, Commands.text(ctx, "locate", id), id)
+        // Con seguimiento web activo no se gasta saldo de la SIM del rastreador:
+        // la posición ya está en el panel y se lee por datos móviles.
+        if (TrackerStore.webOn(ctx, id)) {
+            WebSync.sync(ctx, id, allowInfo = false)
+        } else {
+            SmsSender.send(ctx, Commands.text(ctx, "locate", id), id)
+        }
         return Result.success()
     }
 

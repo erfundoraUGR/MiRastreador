@@ -89,6 +89,51 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:fontFamily="@font/inter"
+            android:text="Kilómetros"
+            android:textColor="#5B6670"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvStateMileage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/inter_semibold"
+            android:text="—"
+            android:textColor="#17202A"
+            android:textSize="16sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:fontFamily="@font/inter"
+            android:text="Precisión GPS / posicionamiento"
+            android:textColor="#5B6670"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvStateAccuracy"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/inter_semibold"
+            android:text="—"
+            android:textColor="#17202A"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/tvStatePositioning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/inter"
+            android:text=""
+            android:textColor="#5B6670"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:fontFamily="@font/inter"
             android:text="Dirección"
             android:textColor="#5B6670"
             android:textSize="12sp" />

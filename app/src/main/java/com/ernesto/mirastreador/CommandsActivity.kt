@@ -151,12 +151,19 @@ class CommandsActivity : SecureActivity() {
     private fun showReply() {
         val req = TrackerStore.lastRequestAt(this)
         val r = TrackerStore.lastReply(this)
-        tvReply.text = when {
+        val err = TrackerStore.smsError(this)
+        val reply = when {
+            err.isNotBlank() -> err
             r == null && req == 0L -> "Todavía no ha llegado ninguna respuesta."
             r == null -> "Esperando respuesta del rastreador…"
             req > r.second -> "Esperando respuesta del rastreador…\n\nAnterior (${fmt.format(Date(r.second))}):\n${r.first}"
             else -> "${fmt.format(Date(r.second))}\n\n${r.first}"
         }
+        val last = TrackerStore.commandHistory(this).lastOrNull()
+        val correlated = if (last == null) "" else
+            "\n\nÚltimo comando enviado (${fmt.format(Date(last.second))}):\n${last.first}" +
+                if (r != null && last.second <= r.second) "\nEstado: respondido después del envío." else "\nEstado: sin respuesta todavía."
+        tvReply.text = reply + correlated
     }
 
     private fun padded(v: android.view.View): LinearLayout {

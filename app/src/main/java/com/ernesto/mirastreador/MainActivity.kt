@@ -44,6 +44,7 @@ import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class MainActivity : SecureActivity(), MapEventsReceiver {
 
@@ -66,6 +67,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private var meOverlay: MyLocationNewOverlay? = null
     private var vehicleMarker: Marker? = null
     private val dynamic = mutableListOf<Overlay>()
+    private var mapSignature = ""
 
     private val es = Locale("es")
     private val fmtFull = SimpleDateFormat("dd/MM/yyyy HH:mm", es)
@@ -82,7 +84,8 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
     private val updateReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            refreshMap(center = true)
+            // Las actualizaciones automáticas no roban el zoom/pan del usuario.
+            refreshMap(center = false)
             refreshText()
         }
     }
@@ -217,6 +220,8 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
                 R.id.menu_fence -> showFenceMenu()
                 R.id.menu_settings -> startActivity(Intent(this, SettingsActivity::class.java))
                 R.id.menu_last_reply -> showLastReply()
+                R.id.menu_alarms -> showAlarmLog()
+                R.id.menu_device -> showDeviceInfo()
             }
             true
         }
@@ -282,6 +287,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         if (TrackerStore.webLiveOn(this, id)) {
             TrackerStore.setWebLive(this, false, id)
             LiveTrackService.stop(this)
+            WebTrackWorker.scheduleAll(this)
             toast("Seguimiento en vivo detenido")
         } else {
             if (!TrackerStore.webOn(this, id) || TrackerStore.webUserId(this, id).isBlank()) {
@@ -295,11 +301,13 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
                 return
             }
             TrackerStore.setWebLive(this, true, id)
+            WebTrackWorker.scheduleAll(this) // el vivo sustituye al sondeo de 15 min
             try {
                 LiveTrackService.start(this)
                 toast("En vivo: consultando el panel cada ${LiveTrackService.INTERVAL_MS / 1000} s")
             } catch (e: Exception) {
                 TrackerStore.setWebLive(this, false, id)
+                WebTrackWorker.scheduleAll(this)
                 toast("Android no permitió iniciar el servicio: ${e.message}")
             }
         }
@@ -329,6 +337,9 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         field(R.id.tvStateSignal).text = st?.signal ?: "Sin dato"
         field(R.id.tvStateAcc).text = st?.acc ?: "Sin dato"
         field(R.id.tvStateVoltage).text = st?.voltage ?: "Sin dato"
+        field(R.id.tvStateMileage).text = st?.mileage ?: "Sin dato"
+        field(R.id.tvStateAccuracy).text = st?.accuracy ?: "Sin dato"
+        field(R.id.tvStatePositioning).text = st?.positioning?.let { "Modo: $it" } ?: ""
         field(R.id.tvStateAddress).text = st?.address ?: "Sin dato"
         field(R.id.tvStateMeta).text = when {
             st == null && last == null ->
@@ -341,20 +352,31 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         // Si ni el panel ni el SMS dieron la dirección, se intenta geocodificar
         // con la última posición conocida (puede fallar sin datos móviles).
         if (st != null && st.address.isNullOrBlank() && last != null) {
-            field(R.id.tvStateAddress).text = "Buscando…"
-            Thread {
-                val found = try {
-                    android.location.Geocoder(ctx, Locale("es"))
-                        .getFromLocation(last.lat, last.lon, 1)
-                        ?.firstOrNull()?.getAddressLine(0)
-                } catch (_: Exception) {
-                    null
-                }
-                runOnUiThread {
-                    if (view.isAttachedToWindow) field(R.id.tvStateAddress).text =
-                        found ?: "No disponible (el panel no envió la dirección)"
-                }
-            }.start()
+            val cached = TrackerStore.cachedAddress(last.lat, last.lon)
+            if (cached != null) {
+                field(R.id.tvStateAddress).text = cached
+            } else {
+                field(R.id.tvStateAddress).text = "Buscando…"
+                Thread {
+                    val future = java.util.concurrent.FutureTask {
+                        @Suppress("DEPRECATION")
+                        android.location.Geocoder(ctx, Locale("es"))
+                            .getFromLocation(last.lat, last.lon, 1)
+                            ?.firstOrNull()?.getAddressLine(0)
+                    }
+                    Thread(future, "geocode").start()
+                    val found = try {
+                        future.get(4, TimeUnit.SECONDS)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (found != null) TrackerStore.cacheAddress(last.lat, last.lon, found)
+                    runOnUiThread {
+                        if (view.isAttachedToWindow) field(R.id.tvStateAddress).text =
+                            found ?: "No disponible (el panel no envió la dirección)"
+                    }
+                }.start()
+            }
         }
     }
 
@@ -372,16 +394,26 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     // ---------- Mapa ----------
 
     private fun refreshMap(center: Boolean) {
+        val id = TrackerStore.currentId(this)
+        val history = TrackerStore.history(this, id)
+        val last = history.lastOrNull()
+        val fences = TrackerStore.fences(this, id)
+        val signature = listOf(
+            id, last?.deviceTime?.toString(), last?.lat?.toString(), last?.lon?.toString(),
+            TrackerStore.vehicleIcon(this, id),
+            fences.joinToString(";") { "${it.lat},${it.lon},${it.radius}" }
+        ).joinToString("|")
+        if (signature == mapSignature && !center) return
+        mapSignature = signature
+
         map.overlays.removeAll(dynamic)
         dynamic.clear()
         vehicleMarker = null
 
-        TrackerStore.fence(this)?.let { dynamic.add(fenceOverlay(it)) }
+        fences.forEach { dynamic.add(fenceOverlay(it)) }
 
-        val history = TrackerStore.history(this)
-        val last = history.lastOrNull()
         if (last != null) {
-            // Recorrido de las últimas 24 horas
+            // Recorrido de las últimas 24 horas, con marcadores decimados.
             val recent = history.filter { it.deviceTime >= last.deviceTime - DAY_MS }.takeLast(100)
             if (recent.size > 1) {
                 val line = Polyline()
@@ -390,22 +422,22 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
                 line.outlinePaint.strokeWidth = 10f
                 line.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                 dynamic.add(line)
-                recent.dropLast(1).forEachIndexed { i, p ->
-                    dynamic.add(dotMarker(p, if (i == 0) R.drawable.dot_green else R.drawable.dot_blue))
+                val dots = recent.dropLast(1)
+                val step = maxOf(1, (dots.size + 149) / 150)
+                dots.filterIndexed { i, _ -> i % step == 0 }.forEach { p ->
+                    dynamic.add(dotMarker(p, R.drawable.dot_blue))
                 }
             }
             val m = Marker(map)
             m.position = GeoPoint(last.lat, last.lon)
-            m.setIcon(ContextCompat.getDrawable(this,
-                pinVehicleIcon(TrackerStore.vehicleIcon(this, TrackerStore.currentId(this)))))
+            m.setIcon(ContextCompat.getDrawable(this, pinVehicleIcon(TrackerStore.vehicleIcon(this, id))))
             m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-            m.title = TrackerStore.name(this)
+            m.title = TrackerStore.name(this, id)
             m.snippet = speedText(last)
             m.infoWindow = object : InfoWindow(R.layout.view_status_bubble, map) {
                 override fun onOpen(item: Any?) {
-                    val id = TrackerStore.currentId(this@MainActivity)
                     mView.findViewById<TextView>(R.id.tvStateTitle).text =
-                        "${TrackerStore.name(this@MainActivity)} · ${fmtFull.format(Date(last.deviceTime))}"
+                        "${TrackerStore.name(this@MainActivity, id)} · ${fmtFull.format(Date(last.deviceTime))}"
                     bindStatus(mView, id)
                 }
 
@@ -503,8 +535,13 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
         // Seguimiento en vivo del panel web
         if (TrackerStore.webLiveOn(this, id) && TrackerStore.webOn(this, id)) {
-            chip(chipLive, "En vivo · cada ${LiveTrackService.INTERVAL_MS / 1000} s",
-                "#E8EFFC", "#1F4FB0", null)
+            val err = TrackerStore.webLastError(this, id)
+            if (err.isBlank()) {
+                chip(chipLive, "En vivo · cada ${LiveTrackService.INTERVAL_MS / 1000} s",
+                    "#E8EFFC", "#1F4FB0", null)
+            } else {
+                chip(chipLive, "Reintentando: ${err.take(40)}", "#FFF4D6", "#7A4E00", null)
+            }
         } else chipLive.visibility = View.GONE
 
         // Seguimiento automático
@@ -534,7 +571,10 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         // Esperando respuesta
         val req = TrackerStore.lastRequestAt(this)
         val rep = TrackerStore.lastReply(this)?.second ?: 0L
-        if (req > rep) {
+        val smsErr = TrackerStore.smsError(this)
+        if (smsErr.isNotBlank()) {
+            chip(chipWait, smsErr, "#FDECEA", "#B42318", null)
+        } else if (req > rep) {
             val s = (System.currentTimeMillis() - req) / 1000
             if (s < 300) chip(chipWait, "Esperando respuesta… $s s", "#FFF4D6", "#7A4E00", null)
             else chip(chipWait, "Sin respuesta desde las ${fmtHour.format(Date(req))}", "#FDECEA", "#B42318", null)
@@ -542,6 +582,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     }
 
     private fun chip(v: TextView, text: String, bg: String, fg: String, icon: Int?) {
+        if (v.visibility == View.VISIBLE && v.text.toString() == text) return
         v.text = text
         v.setTextColor(Color.parseColor(fg))
         ViewCompat.setBackgroundTintList(v, ColorStateList.valueOf(Color.parseColor(bg)))
@@ -649,37 +690,54 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     // ---------- Zona segura ----------
 
     private fun showFenceMenu() {
-        val f = TrackerStore.fence(this)
-        val state = if (f != null) "Zona segura activa, radio ${GeoUtils.fmtDist(f.radius.toFloat())}.\n\n"
-        else "No hay ninguna zona segura definida.\n\n"
+        val fences = TrackerStore.fences(this)
+        val state = if (fences.isEmpty()) "No hay ninguna zona segura definida.\n\n"
+        else fences.joinToString("\n") {
+            "• ${it.name.ifBlank { "Zona" }} · radio ${GeoUtils.fmtDist(it.radius.toFloat())}"
+        } + "\n\n"
         val b = AlertDialog.Builder(this)
-            .setTitle("Zona segura")
-            .setMessage(state +
-                "Si llega una posición fuera de la zona, sonará una alarma. " +
-                "Funciona mejor con el seguimiento automático activado (en Configuración).\n\n" +
-                "Para poner el centro en otro sitio, mantén pulsado sobre el mapa.")
-            .setPositiveButton("Usar posición del vehículo") { _, _ ->
+            .setTitle("Zonas seguras")
+            .setMessage(state + "Las alarmas funcionan también con el panel web, sin enviar SMS.")
+            .setPositiveButton("Añadir en el vehículo") { _, _ ->
                 val last = TrackerStore.history(this).lastOrNull()
-                if (last == null) toast("Aún no hay ninguna posición") else askFenceRadius(last.lat, last.lon)
+                if (last == null) toast("Aún no hay ninguna posición") else askFenceRadius(last.lat, last.lon, add = true)
             }
             .setNegativeButton("Cerrar", null)
-        if (f != null) {
-            b.setNeutralButton("Desactivar") { _, _ ->
-                TrackerStore.setFence(this, null)
+        if (fences.isNotEmpty()) {
+            b.setNeutralButton("Borrar todas") { _, _ ->
+                TrackerStore.setFences(this, emptyList())
                 refreshMap(false); refreshText()
-                toast("Zona segura desactivada")
+                toast("Zonas seguras borradas")
             }
+        } else {
+            b.setNeutralButton("Ver entradas/salidas") { _, _ -> showFenceEvents() }
         }
         b.show()
     }
 
-    private fun askFenceRadius(lat: Double, lon: Double) {
+    private fun showFenceEvents() {
+        val rows = TrackerStore.fenceEvents(this)
+        val text = if (rows.isEmpty()) "Todavía no hay entradas ni salidas registradas."
+        else rows.reversed().joinToString("\n") { "${fmtFull.format(Date(it.second))}  ·  ${it.first}" }
+        val tv = TextView(this).apply { this.text = text; textSize = 13f; setPadding(24, 12, 24, 12) }
+        AlertDialog.Builder(this)
+            .setTitle("Historial de zonas seguras")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Cerrar", null)
+            .show()
+    }
+
+    private fun askFenceRadius(lat: Double, lon: Double, add: Boolean = false) {
         val labels = arrayOf("100 m", "250 m", "500 m", "1 km", "2 km", "5 km")
         val values = intArrayOf(100, 250, 500, 1000, 2000, 5000)
         AlertDialog.Builder(this)
             .setTitle("Radio de la zona segura")
             .setItems(labels) { _, i ->
-                TrackerStore.setFence(this, Fence(lat, lon, values[i]))
+                val f = Fence(lat, lon, values[i], "Zona ${TrackerStore.fences(this).size + 1}")
+                TrackerStore.setFences(
+                    this,
+                    if (add) TrackerStore.fences(this) + f else listOf(f)
+                )
                 val last = TrackerStore.history(this).lastOrNull()
                 TrackerStore.setFenceOutside(this,
                     last != null && GeoUtils.distance(last.lat, last.lon, lat, lon) > values[i])
@@ -695,6 +753,48 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         AlertDialog.Builder(this)
             .setTitle("Último SMS del rastreador")
             .setMessage(if (r == null) "Todavía no ha llegado ninguno." else "${fmtFull.format(Date(r.second))}\n\n${r.first}")
+            .setPositiveButton("Cerrar", null)
+            .show()
+    }
+
+    /** Alarmas recientes, tanto por SMS como por el panel web. */
+    private fun showAlarmLog() {
+        val id = TrackerStore.currentId(this)
+        val rows = TrackerStore.alarms(this, id)
+        val text = if (rows.isEmpty()) "Todavía no se ha registrado ninguna alarma."
+        else rows.reversed().joinToString("\n") { "${fmtFull.format(Date(it.second))}  ·  ${it.first}" }
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding(24, 12, 24, 12)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Registro de alarmas · ${TrackerStore.name(this, id)}")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Cerrar", null)
+            .setNeutralButton("Borrar") { _, _ ->
+                TrackerStore.clearAlarms(this, id)
+                toast("Registro borrado")
+            }
+            .show()
+    }
+
+    /** Campos del equipo que el panel envió en la última consulta. */
+    private fun showDeviceInfo() {
+        val id = TrackerStore.currentId(this)
+        val info = TrackerStore.deviceInfo(this, id)
+        val text = info?.lines()?.joinToString("\n") { "${it.first}: ${it.second}" }
+            ?: "Todavía no hay ficha del equipo. Activa el seguimiento web y espera un sondeo."
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding(24, 12, 24, 12)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ficha del dispositivo")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
             .setPositiveButton("Cerrar", null)
             .show()
     }

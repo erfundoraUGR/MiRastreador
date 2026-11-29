@@ -14,6 +14,9 @@ data class TrackerStatus(
     val acc: String? = null,
     val voltage: String? = null,
     val address: String? = null,
+    val mileage: String? = null,
+    val accuracy: String? = null,
+    val positioning: String? = null,
     val source: String = "",
     val at: Long = System.currentTimeMillis()
 ) {
@@ -32,6 +35,13 @@ data class TrackerStatus(
             val (raw, clean) = number(v) ?: return null
             val n = clean.toDoubleOrNull() ?: return raw.take(40)
             return if (n in 0.0..100.0) "${n.toInt()}%" else raw.take(40)
+        }
+
+        /** Extrae el porcentaje de batería de un valor ya formateado. */
+        fun batteryPercent(v: String?): Int? {
+            val s = v?.trim()?.removeSuffix("%") ?: return null
+            val n = s.toDoubleOrNull() ?: return null
+            return if (n in 0.0..100.0) n.toInt() else null
         }
 
         fun signal(v: Any?): String? {
