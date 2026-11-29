@@ -352,21 +352,35 @@ object WebTrack {
                 return if (i >= 0 && row is JSONArray) row.opt(i) else null
             }
 
+            // Formato real capturado (nov 2026):
+            //   electric = 100.0  -> batería
+            //   statenumber = "281.040,0,0,,100,0,6,75,...,Parking,0,0"
+            //                  [0] tensión informada por el panel, [6] satélites,
+            //                  [7] cobertura GSM, y la palabra Parking/Running para ACC.
+            val statenumber = value("statenumber", "statenum", "statusnumber")?.toString().orEmpty()
+            val parts = statenumber.split(',')
+            fun token(i: Int): String? = parts.getOrNull(i)?.trim()?.takeIf { it.isNotBlank() }
+
+            val accRaw = when {
+                statenumber.contains("Parking", ignoreCase = true) -> "Apagado"
+                statenumber.contains("Running", ignoreCase = true) ||
+                    statenumber.contains("Driving", ignoreCase = true) ||
+                    statenumber.contains("Moving", ignoreCase = true) -> "Encendido"
+                else -> value("acc", "accStatus", "accstate", "ignition", "key", "switch", "kaiguan")
+            }
+
             val s = TrackerStatus(
                 battery = TrackerStatus.battery(
-                    value("dianchi", "battery", "bat", "batteryLevel", "dianliang", "electricity")
+                    value("electric", "dianchi", "battery", "bat", "batteryLevel", "electricity")
                 ),
-                signal = TrackerStatus.signal(
-                    value("xinhao", "signal", "gsm", "signalLevel", "signalStrength")
-                ),
-                acc = TrackerStatus.acc(
-                    value("acc", "accStatus", "accstate", "ignition", "key", "switch", "kaiguan")
-                ),
-                voltage = TrackerStatus.voltage(
-                    value("dianya", "dianyaV", "voltage", "volt", "power", "v")
-                ),
+                signal = token(7)?.let { "$it%" }
+                    ?: TrackerStatus.signal(value("xinhao", "signal", "gsm", "signalLevel", "signalStrength")),
+                acc = TrackerStatus.acc(accRaw),
+                // Se muestra el valor literal: el panel no indica la unidad.
+                voltage = token(0)?.let { "$it (panel)" }
+                    ?: TrackerStatus.voltage(value("dianya", "dianyaV", "voltage", "volt", "power", "v")),
                 address = TrackerStatus.address(
-                    value("dizhi", "address", "addr", "location", "place", "position")
+                    value("dizhi", "address", "addr", "describe", "location", "place", "position")
                 ),
                 source = "panel"
             )
