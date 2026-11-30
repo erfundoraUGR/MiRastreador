@@ -1,6 +1,7 @@
 package com.ernesto.mirastreador
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,11 +19,14 @@ import android.os.Handler
 import android.os.Looper
 import android.text.format.DateUtils
 import android.view.View
+import android.view.animation.AnimationUtils
+import android.view.animation.DecelerateInterpolator
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.ColorRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
@@ -73,6 +77,16 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private var vehicleMarker: Marker? = null
     private val dynamic = mutableListOf<Overlay>()
     private var mapSignature = ""
+    private var vehicleAnimator: ValueAnimator? = null
+    private var vehicleTarget: GeoPoint? = null
+
+    private lateinit var cardRoute: View
+    private lateinit var tvRouteSummary: TextView
+    private lateinit var tvRouteDetail: TextView
+    private lateinit var cardEmpty: View
+    private lateinit var sheetDetails: View
+    private lateinit var ivSheetChevron: ImageView
+    private var sheetExpanded = true
 
     private val routeOverlays = mutableListOf<Overlay>()
     private var routeTrackerId: String? = null
@@ -148,6 +162,16 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         chipBalance = findViewById(R.id.chipBalance)
         chipLive = findViewById(R.id.chipLive)
         ivVehicle = findViewById(R.id.ivVehicle)
+        cardRoute = findViewById(R.id.cardRoute)
+        tvRouteSummary = findViewById(R.id.tvRouteSummary)
+        tvRouteDetail = findViewById(R.id.tvRouteDetail)
+        cardEmpty = findViewById(R.id.cardEmpty)
+        sheetDetails = findViewById(R.id.sheetDetails)
+        ivSheetChevron = findViewById(R.id.ivSheetChevron)
+        ivSheetChevron.rotation = 180f
+        findViewById<View>(R.id.btnRouteClose).setOnClickListener { clearRoute() }
+        findViewById<View>(R.id.btnEmptyLocate).setOnClickListener { requestLocation() }
+        findViewById<View>(R.id.sheetHeader).setOnClickListener { toggleSheet() }
 
         offlineApplied = MapSetup.apply(this, map)
         map.setMultiTouchControls(true)
@@ -188,6 +212,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
         refreshMap(center = true)
+        refreshText()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -220,12 +245,35 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     override fun onPause() {
         super.onPause()
         map.onPause()
+        vehicleAnimator?.cancel()
+        vehicleTarget?.let { vehicleMarker?.position = it }
+        chipLive.clearAnimation()
         meOverlay?.disableMyLocation()
         handler.removeCallbacks(ticker)
         try { unregisterReceiver(updateReceiver) } catch (_: Exception) {}
     }
 
     // ---------- Menú ----------
+
+    /** Pliega o despliega el panel inferior para dejar más mapa a la vista. */
+    private fun toggleSheet() {
+        sheetExpanded = !sheetExpanded
+        sheetDetails.animate().cancel()
+        if (sheetExpanded) {
+            sheetDetails.visibility = View.VISIBLE
+            sheetDetails.alpha = 0f
+            sheetDetails.animate().alpha(1f).setDuration(170).start()
+        } else {
+            sheetDetails.animate().alpha(0f).setDuration(120).withEndAction {
+                sheetDetails.visibility = View.GONE
+                sheetDetails.alpha = 1f
+            }.start()
+        }
+        ivSheetChevron.animate()
+            .rotation(if (sheetExpanded) 180f else 0f)
+            .setDuration(170)
+            .start()
+    }
 
     private fun showMenu(anchor: View) {
         val pm = PopupMenu(this, anchor)
@@ -430,6 +478,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         if (routeTrackerId != null && routeTrackerId != id) clearRoute()
         val history = TrackerStore.history(this, id)
         val last = history.lastOrNull()
+        vehicleTarget = last?.let { GeoPoint(it.lat, it.lon) }
         val fences = TrackerStore.fences(this, id)
         val signature = listOf(
             id, last?.deviceTime?.toString(), last?.lat?.toString(), last?.lon?.toString(),
@@ -443,6 +492,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         // abierta hay que cerrarla antes de quitarlo, o quedaría flotando con
         // datos viejos y sin forma de cerrarla. Se vuelve a abrir ya refrescada.
         val bubbleOpen = vehicleMarker?.isInfoWindowShown == true
+        val previous = vehicleMarker?.position?.let { GeoPoint(it.latitude, it.longitude) }
         InfoWindow.closeAllInfoWindowsOn(map)
         map.overlays.removeAll(dynamic)
         dynamic.clear()
@@ -450,6 +500,8 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
         fences.forEach { dynamic.add(fenceOverlay(it)) }
 
+        var animateFrom: GeoPoint? = null
+        var animateTo: GeoPoint? = null
         if (last != null) {
             // Recorrido de las últimas 24 horas, con marcadores decimados.
             val recent = history.filter { it.deviceTime >= last.deviceTime - DAY_MS }.takeLast(100)
@@ -467,7 +519,18 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
                 }
             }
             val m = Marker(map)
-            m.position = GeoPoint(last.lat, last.lon)
+            val target = GeoPoint(last.lat, last.lon)
+            animateTo = target
+            // Con datos cada 45 s el marcador saltaría de golpe: se interpola
+            // desde la posición anterior salvo que el salto sea enorme o que
+            // el usuario haya pedido centrar.
+            val from = previous?.takeIf {
+                !center &&
+                    !(it.latitude == last.lat && it.longitude == last.lon) &&
+                    GeoUtils.distance(it.latitude, it.longitude, last.lat, last.lon) < 3_000f
+            }
+            animateFrom = from
+            m.position = from ?: target
             m.setIcon(ContextCompat.getDrawable(this, pinVehicleIcon(TrackerStore.vehicleIcon(this, id))))
             m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
             m.title = TrackerStore.name(this, id)
@@ -493,8 +556,28 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
         // Debajo de la capa de eventos y de "mi ubicación"
         map.overlays.addAll(0, dynamic)
-        if (bubbleOpen) vehicleMarker?.showInfoWindow()
         map.invalidate()
+        if (bubbleOpen) vehicleMarker?.showInfoWindow()
+
+        val marker = vehicleMarker
+        val fromPos = animateFrom
+        val toPos = animateTo
+        if (fromPos != null && toPos != null && marker != null) {
+            vehicleAnimator?.cancel()
+            vehicleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 650
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    val f = it.animatedValue as Float
+                    marker.position = GeoPoint(
+                        fromPos.latitude + (toPos.latitude - fromPos.latitude) * f,
+                        fromPos.longitude + (toPos.longitude - fromPos.longitude) * f
+                    )
+                    map.invalidate()
+                }
+                start()
+            }
+        }
     }
 
     private fun dotMarker(p: Position, icon: Int): Marker {
@@ -572,6 +655,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             tvCoords.text = String.format(Locale.US, "%.5f, %.5f", last.lat, last.lon).replace("-", "−")
             tvSpeed.text = String.format(Locale.US, "%.1f", last.speedKmh)
         }
+        cardEmpty.visibility = if (last == null) View.VISIBLE else View.GONE
 
         // Zona segura
         val f = TrackerStore.fence(this)
@@ -579,15 +663,15 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             chipFence.visibility = View.GONE
         } else {
             val outside = GeoUtils.distance(last.lat, last.lon, f.lat, f.lon) > f.radius
-            if (outside) chip(chipFence, "Fuera de la zona segura", "#FDECEA", "#B42318", R.drawable.ic_shield)
-            else chip(chipFence, "Dentro de la zona segura", "#E6F4EA", "#1B6E30", R.drawable.ic_shield)
+            if (outside) chip(chipFence, "Fuera de la zona segura", R.color.chip_danger_bg, R.color.chip_danger_fg, R.drawable.ic_shield)
+            else chip(chipFence, "Dentro de la zona segura", R.color.chip_success_bg, R.color.chip_success_fg, R.drawable.ic_shield)
         }
 
         // Modo vigilancia
         val id = TrackerStore.currentId(this)
         if (VigilanceWorker.active(this, id)) {
             chip(chipVigil, "Vigilancia activa · hasta ${fmtHour.format(Date(TrackerStore.vigilUntil(this, id)))}",
-                "#FDECEA", "#B42318", R.drawable.ic_shield)
+                R.color.chip_danger_bg, R.color.chip_danger_fg, R.drawable.ic_shield)
         } else chipVigil.visibility = View.GONE
 
         // Seguimiento en vivo del panel web
@@ -595,19 +679,27 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             val err = TrackerStore.webLastError(this, id)
             if (err.isBlank()) {
                 chip(chipLive, "En vivo · cada ${LiveTrackService.INTERVAL_MS / 1000} s",
-                    "#E8EFFC", "#1F4FB0", null)
+                    R.color.chip_info_bg, R.color.chip_info_fg, null)
+                // Pulso suave para transmitir que el seguimiento está activo.
+                if (chipLive.animation == null) {
+                    chipLive.startAnimation(AnimationUtils.loadAnimation(this, R.anim.pulse))
+                }
             } else {
-                chip(chipLive, "Reintentando: ${err.take(40)}", "#FFF4D6", "#7A4E00", null)
+                chipLive.clearAnimation()
+                chip(chipLive, "Reintentando: ${err.take(40)}", R.color.chip_warn_bg, R.color.chip_warn_fg, null)
             }
-        } else chipLive.visibility = View.GONE
+        } else {
+            chipLive.clearAnimation()
+            chipLive.visibility = View.GONE
+        }
 
         // Seguimiento automático
         val auto = TrackerStore.autoMinutes(this)
         when {
             auto <= 0 -> chipAuto.visibility = View.GONE
-            TrackerStore.autoPaused(this) -> chip(chipAuto, "Auto pausado: sin respuesta", "#FFF4D6", "#7A4E00", null)
-            !AutoTrackWorker.inWindow(this, id) -> chip(chipAuto, "Auto · fuera de horario", "#F2F4F6", "#4F5B66", null)
-            else -> chip(chipAuto, "Auto · cada ${autoLabel(auto)}", "#E8EFFC", "#1F4FB0", null)
+            TrackerStore.autoPaused(this) -> chip(chipAuto, "Auto pausado: sin respuesta", R.color.chip_warn_bg, R.color.chip_warn_fg, null)
+            !AutoTrackWorker.inWindow(this, id) -> chip(chipAuto, "Auto · fuera de horario", R.color.chip_neutral_bg, R.color.chip_neutral_fg, null)
+            else -> chip(chipAuto, "Auto · cada ${autoLabel(auto)}", R.color.chip_info_bg, R.color.chip_info_fg, null)
         }
 
         // Saldo de la SIM del rastreador
@@ -615,14 +707,15 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         if (bal != null) {
             val low = TrackerStore.balanceMin(this) > 0 && bal < TrackerStore.balanceMin(this)
             chip(chipBalance, String.format(Locale.US, "Saldo SIM: %.2f", bal),
-                if (low) "#FDECEA" else "#F2F4F6", if (low) "#B42318" else "#4F5B66", null)
+                if (low) R.color.chip_danger_bg else R.color.chip_neutral_bg,
+                if (low) R.color.chip_danger_fg else R.color.chip_neutral_fg, null)
         } else chipBalance.visibility = View.GONE
 
         // Distancia hasta mí
         val me = meOverlay?.myLocation
         if (me != null && last != null) {
             val d = GeoUtils.distance(me.latitude, me.longitude, last.lat, last.lon)
-            chip(chipDistance, "A ${GeoUtils.fmtDist(d)} de ti", "#F1ECFC", "#5B34C4", null)
+            chip(chipDistance, "A ${GeoUtils.fmtDist(d)} de ti", R.color.chip_violet_bg, R.color.chip_violet_fg, null)
         } else chipDistance.visibility = View.GONE
 
         // Esperando respuesta
@@ -630,25 +723,28 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         val rep = TrackerStore.lastReply(this)?.second ?: 0L
         val smsErr = TrackerStore.smsError(this)
         if (smsErr.isNotBlank()) {
-            chip(chipWait, smsErr, "#FDECEA", "#B42318", null)
+            chip(chipWait, smsErr, R.color.chip_danger_bg, R.color.chip_danger_fg, null)
         } else if (req > rep) {
             val s = (System.currentTimeMillis() - req) / 1000
-            if (s < 300) chip(chipWait, "Esperando respuesta… $s s", "#FFF4D6", "#7A4E00", null)
-            else chip(chipWait, "Sin respuesta desde las ${fmtHour.format(Date(req))}", "#FDECEA", "#B42318", null)
+            if (s < 300) chip(chipWait, "Esperando respuesta… $s s", R.color.chip_warn_bg, R.color.chip_warn_fg, null)
+            else chip(chipWait, "Sin respuesta desde las ${fmtHour.format(Date(req))}", R.color.chip_danger_bg, R.color.chip_danger_fg, null)
         } else chipWait.visibility = View.GONE
     }
 
-    private fun chip(v: TextView, text: String, bg: String, fg: String, icon: Int?) {
+    private fun chip(v: TextView, text: String, @ColorRes bg: Int, @ColorRes fg: Int, icon: Int?) {
         if (v.visibility == View.VISIBLE && v.text.toString() == text) return
+        val fgColor = ContextCompat.getColor(this, fg)
         v.text = text
-        v.setTextColor(Color.parseColor(fg))
-        ViewCompat.setBackgroundTintList(v, ColorStateList.valueOf(Color.parseColor(bg)))
+        v.setTextColor(fgColor)
+        ViewCompat.setBackgroundTintList(
+            v, ColorStateList.valueOf(ContextCompat.getColor(this, bg))
+        )
         if (icon != null) {
             val d = ContextCompat.getDrawable(this, icon)
             val size = (14 * resources.displayMetrics.density).toInt()
             d?.setBounds(0, 0, size, size)
             v.setCompoundDrawablesRelative(d, null, null, null)
-            TextViewCompat.setCompoundDrawableTintList(v, ColorStateList.valueOf(Color.parseColor(fg)))
+            TextViewCompat.setCompoundDrawableTintList(v, ColorStateList.valueOf(fgColor))
         } else {
             v.setCompoundDrawablesRelative(null, null, null, null)
         }
@@ -831,20 +927,17 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             }
         }
         val km = distanceM / 1000.0
-        val detail = if (direct) {
-            String.format(Locale.US,
-                "%.1f km en línea recta. No se pudo calcular la ruta por carretera (sin conexión con el servicio de rutas).",
-                km)
+        if (direct) {
+            tvRouteSummary.text = String.format(Locale.US, "%.1f km en línea recta", km)
+            tvRouteDetail.text = "No se pudo calcular la ruta por carretera (sin conexión con el servicio de rutas)"
         } else {
             val minutes = (durationS / 60.0).roundToInt().coerceAtLeast(1)
-            String.format(Locale.US, "%.1f km · %d min aprox. Ruta por carretera (OpenStreetMap).", km, minutes)
+            tvRouteSummary.text = String.format(Locale.US, "%.1f km · %d min", km, minutes)
+            tvRouteDetail.text = "Ruta por carretera · OpenStreetMap"
         }
-        AlertDialog.Builder(this)
-            .setTitle("Ruta hasta ${TrackerStore.name(this, id)}")
-            .setMessage(detail)
-            .setPositiveButton("Ver en el mapa", null)
-            .setNeutralButton("Quitar ruta") { _, _ -> clearRoute() }
-            .show()
+        cardRoute.visibility = View.VISIBLE
+        cardRoute.alpha = 0f
+        cardRoute.animate().alpha(1f).setDuration(160).start()
     }
 
     private fun clearRoute() {
@@ -854,6 +947,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
             map.invalidate()
         }
         routeTrackerId = null
+        cardRoute.visibility = View.GONE
     }
 
     private fun centerVehicle() {

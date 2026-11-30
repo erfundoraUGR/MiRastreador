@@ -31,7 +31,7 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:textColor="#17202A"
+            android:textColor="@color/ink"
             android:textSize="15sp" />
 
         <TextView
@@ -40,7 +40,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#4F5B66"
+            android:textColor="@color/muted_strong"
             android:textSize="12sp" />
 
         <TextView
@@ -49,7 +49,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#4F5B66"
+            android:textColor="@color/muted_strong"
             android:textSize="12sp" />
     </LinearLayout>
 

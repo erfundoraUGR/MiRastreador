@@ -340,7 +340,7 @@
                 android:id="@+id/btnDeleteTracker"
                 style="@style/OutlineBtn"
                 android:text="Eliminar este rastreador"
-                android:textColor="#B42318" />
+                android:textColor="@color/danger" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton

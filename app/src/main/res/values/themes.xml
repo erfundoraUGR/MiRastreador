@@ -1,19 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Pantallas secundarias: barra clara, fondo gris muy suave -->
-    <style name="Theme.MiRastreador" parent="Theme.MaterialComponents.Light">
-        <item name="colorPrimary">#2E6BE6</item>
-        <item name="colorPrimaryVariant">#1F4FB0</item>
+    <style name="Theme.MiRastreador" parent="Theme.MaterialComponents.DayNight">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorPrimaryVariant">@color/accent_dark</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSecondary">#2E6BE6</item>
+        <item name="colorSecondary">@color/accent</item>
         <item name="colorOnSecondary">#FFFFFF</item>
-        <item name="colorControlNormal">#17202A</item>
+        <item name="colorControlNormal">@color/ink</item>
         <item name="android:fontFamily">@font/inter</item>
         <item name="fontFamily">@font/inter</item>
         <item name="android:windowBackground">@color/screen</item>
         <item name="android:statusBarColor">@color/screen</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">@bool/light_status_bar</item>
         <item name="android:navigationBarColor">@color/screen</item>
+        <item name="android:windowLightNavigationBar">@bool/light_status_bar</item>
         <item name="actionBarStyle">@style/LightBar</item>
         <item name="actionBarTheme">@style/LightBarTheme</item>
     </style>
@@ -25,11 +26,11 @@
     </style>
 
     <style name="LightBarTheme" parent="ThemeOverlay.MaterialComponents.ActionBar">
-        <item name="colorControlNormal">#17202A</item>
+        <item name="colorControlNormal">@color/ink</item>
     </style>
 
     <style name="LightBarTitle" parent="TextAppearance.AppCompat.Widget.ActionBar.Title">
-        <item name="android:textColor">#17202A</item>
+        <item name="android:textColor">@color/ink</item>
         <item name="android:textSize">20sp</item>
         <item name="android:fontFamily">@font/space_grotesk_semibold</item>
         <item name="fontFamily">@font/space_grotesk_semibold</item>
@@ -48,7 +49,7 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:fontFamily">@font/space_grotesk_semibold</item>
-        <item name="android:textColor">#17202A</item>
+        <item name="android:textColor">@color/ink</item>
         <item name="android:textSize">17sp</item>
     </style>
 
@@ -56,7 +57,7 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">4dp</item>
-        <item name="android:textColor">#5B6670</item>
+        <item name="android:textColor">@color/muted</item>
         <item name="android:textSize">13sp</item>
     </style>
 
@@ -65,7 +66,7 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">12dp</item>
         <item name="android:fontFamily">@font/inter_medium</item>
-        <item name="android:textColor">#17202A</item>
+        <item name="android:textColor">@color/ink</item>
         <item name="android:textSize">14sp</item>
     </style>
 
@@ -77,9 +78,9 @@
         <item name="android:letterSpacing">0</item>
         <item name="android:fontFamily">@font/inter_semibold</item>
         <item name="android:textSize">15sp</item>
-        <item name="cornerRadius">14dp</item>
-        <item name="strokeColor">#D5DAE0</item>
-        <item name="android:textColor">#17202A</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="strokeColor">@color/stroke_soft</item>
+        <item name="android:textColor">@color/ink</item>
     </style>
 
     <style name="PrimaryBtn" parent="Widget.MaterialComponents.Button">
@@ -92,21 +93,22 @@
         <item name="android:fontFamily">@font/inter_semibold</item>
         <item name="android:textSize">16sp</item>
         <item name="cornerRadius">18dp</item>
-        <item name="backgroundTint">#2E6BE6</item>
+        <item name="backgroundTint">@color/accent</item>
     </style>
 
     <!-- Pantalla principal: mapa a pantalla completa, sin barra -->
-    <style name="Theme.MiRastreador.Main" parent="Theme.MaterialComponents.Light.NoActionBar">
-        <item name="colorPrimary">#2E6BE6</item>
-        <item name="colorPrimaryVariant">#1F4FB0</item>
+    <style name="Theme.MiRastreador.Main" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorPrimaryVariant">@color/accent_dark</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSecondary">#2E6BE6</item>
+        <item name="colorSecondary">@color/accent</item>
         <item name="colorOnSecondary">#FFFFFF</item>
         <item name="android:fontFamily">@font/inter</item>
         <item name="fontFamily">@font/inter</item>
-        <item name="android:statusBarColor">#FFFFFF</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:statusBarColor">@color/surface</item>
+        <item name="android:windowLightStatusBar">@bool/light_status_bar</item>
+        <item name="android:navigationBarColor">@color/surface</item>
+        <item name="android:windowLightNavigationBar">@bool/light_status_bar</item>
     </style>
 
     <style name="SectionTitle">
@@ -114,7 +116,7 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">18dp</item>
         <item name="android:layout_marginBottom">6dp</item>
-        <item name="android:textColor">#2E6BE6</item>
+        <item name="android:textColor">@color/accent_text</item>
         <item name="android:textSize">15sp</item>
         <item name="android:fontFamily">@font/inter_semibold</item>
     </style>
@@ -122,6 +124,7 @@
     <style name="StatusChip">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">8dp</item>
         <item name="android:background">@drawable/bg_chip</item>
         <item name="android:paddingStart">10dp</item>
         <item name="android:paddingEnd">10dp</item>
@@ -156,7 +159,7 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">6dp</item>
         <item name="android:fontFamily">@font/inter_medium</item>
-        <item name="android:textColor">#17202A</item>
+        <item name="android:textColor">@color/ink</item>
         <item name="android:textSize">12sp</item>
         <item name="android:maxLines">1</item>
     </style>

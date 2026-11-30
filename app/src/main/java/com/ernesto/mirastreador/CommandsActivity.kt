@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
@@ -72,13 +71,13 @@ class CommandsActivity : SecureActivity() {
             title.text = cmd.label
             title.textSize = 15f
             title.typeface = semibold
-            title.setTextColor(if (cmd.danger) Color.parseColor("#B42318") else Color.parseColor("#17202A"))
+            title.setTextColor(ContextCompat.getColor(this, if (cmd.danger) R.color.danger else R.color.ink))
 
             val sms = TextView(this)
             sms.text = Commands.text(this, cmd.id)
             sms.textSize = 13f
             sms.typeface = android.graphics.Typeface.MONOSPACE
-            sms.setTextColor(Color.parseColor("#5B6670"))
+            sms.setTextColor(ContextCompat.getColor(this, R.color.muted))
             sms.setPadding(0, dp(3), 0, 0)
 
             row.addView(title)

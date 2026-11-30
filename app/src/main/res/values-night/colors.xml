@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Superficies y texto en modo nocturno -->
+    <color name="screen">#10151B</color>
+    <color name="surface">#181E26</color>
+    <color name="surface_alt">#232B35</color>
+    <color name="stroke">#2B333D</color>
+    <color name="stroke_soft">#3A4450</color>
+    <color name="ink">#E8EDF3</color>
+    <color name="muted">#9AA5B1</color>
+    <color name="muted_strong">#B3BDC7</color>
+    <color name="map_backdrop">#0C1015</color>
+
+    <color name="accent">#2E6BE6</color>
+    <color name="accent_text">#9DB9FF</color>
+    <color name="accent_dark">#9DB9FF</color>
+    <color name="accent_soft">#1D2942</color>
+    <color name="danger">#FF9A91</color>
+
+    <color name="chip_success_bg">#12301D</color>
+    <color name="chip_success_fg">#7BD99B</color>
+    <color name="chip_danger_bg">#3A1B18</color>
+    <color name="chip_danger_fg">#FF9A91</color>
+    <color name="chip_warn_bg">#33280F</color>
+    <color name="chip_warn_fg">#FFCE6B</color>
+    <color name="chip_info_bg">#1A2742</color>
+    <color name="chip_info_fg">#9DB9FF</color>
+    <color name="chip_neutral_bg">#232B35</color>
+    <color name="chip_neutral_fg">#B3BDC7</color>
+    <color name="chip_violet_bg">#241E3D</color>
+    <color name="chip_violet_fg">#C4B2FF</color>
+
+    <color name="ripple">#33FFFFFF</color>
+    <bool name="light_status_bar">false</bool>
+</resources>

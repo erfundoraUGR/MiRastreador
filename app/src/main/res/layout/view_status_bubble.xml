@@ -20,18 +20,18 @@
             android:layout_weight="1"
             android:fontFamily="@font/space_grotesk_semibold"
             android:text="Estado del vehículo"
-            android:textColor="#2E6BE6"
+            android:textColor="@color/accent_text"
             android:textSize="13sp" />
 
         <TextView
             android:id="@+id/btnCloseBubble"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Cerrar"
             android:gravity="center"
             android:text="✕"
-            android:textColor="#5B6670"
+            android:textColor="@color/muted"
             android:textSize="15sp" />
     </LinearLayout>
 
@@ -46,7 +46,7 @@
         android:paddingTop="8dp"
         android:paddingBottom="8dp"
         android:text="Cómo llegar hasta aquí"
-        android:textColor="#2E6BE6"
+        android:textColor="@color/accent_text"
         android:textSize="13sp" />
 
     <TextView
@@ -55,8 +55,8 @@
         android:layout_marginTop="8dp"
         android:fontFamily="@font/inter"
         android:text="Batería"
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/tvStateBattery"
@@ -64,7 +64,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter_semibold"
         android:text="—"
-        android:textColor="#17202A"
+        android:textColor="@color/ink"
         android:textSize="13sp" />
 
     <TextView
@@ -73,8 +73,8 @@
         android:layout_marginTop="6dp"
         android:fontFamily="@font/inter"
         android:text="Señal GSM"
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/tvStateSignal"
@@ -82,7 +82,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter_semibold"
         android:text="—"
-        android:textColor="#17202A"
+        android:textColor="@color/ink"
         android:textSize="13sp" />
 
     <TextView
@@ -91,8 +91,8 @@
         android:layout_marginTop="6dp"
         android:fontFamily="@font/inter"
         android:text="Estado de ACC"
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/tvStateAcc"
@@ -100,7 +100,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter_semibold"
         android:text="—"
-        android:textColor="#17202A"
+        android:textColor="@color/ink"
         android:textSize="13sp" />
 
     <TextView
@@ -109,8 +109,8 @@
         android:layout_marginTop="6dp"
         android:fontFamily="@font/inter"
         android:text="Tensión de red"
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/tvStateVoltage"
@@ -118,7 +118,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter_semibold"
         android:text="—"
-        android:textColor="#17202A"
+        android:textColor="@color/ink"
         android:textSize="13sp" />
 
     <TextView
@@ -127,8 +127,8 @@
         android:layout_marginTop="6dp"
         android:fontFamily="@font/inter"
         android:text="Kilómetros"
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/tvStateMileage"
@@ -136,7 +136,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter_semibold"
         android:text="—"
-        android:textColor="#17202A"
+        android:textColor="@color/ink"
         android:textSize="13sp" />
 
     <TextView
@@ -145,8 +145,8 @@
         android:layout_marginTop="6dp"
         android:fontFamily="@font/inter"
         android:text="Precisión / posicionamiento"
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/tvStateAccuracy"
@@ -154,7 +154,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter_semibold"
         android:text="—"
-        android:textColor="#17202A"
+        android:textColor="@color/ink"
         android:textSize="13sp" />
 
     <TextView
@@ -163,8 +163,8 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter"
         android:text=""
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:layout_width="wrap_content"
@@ -172,8 +172,8 @@
         android:layout_marginTop="6dp"
         android:fontFamily="@font/inter"
         android:text="Dirección"
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/tvStateAddress"
@@ -181,7 +181,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/inter_semibold"
         android:text="—"
-        android:textColor="#17202A"
+        android:textColor="@color/ink"
         android:textSize="12sp" />
 
     <TextView
@@ -191,7 +191,7 @@
         android:layout_marginTop="8dp"
         android:fontFamily="@font/inter"
         android:text=""
-        android:textColor="#5B6670"
-        android:textSize="10sp" />
+        android:textColor="@color/muted"
+        android:textSize="11sp" />
 
 </LinearLayout>
