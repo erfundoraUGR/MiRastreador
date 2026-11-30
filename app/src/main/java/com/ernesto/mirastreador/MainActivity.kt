@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.Point
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -47,6 +48,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 class MainActivity : SecureActivity(), MapEventsReceiver {
@@ -437,6 +439,11 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         if (signature == mapSignature && !center) return
         mapSignature = signature
 
+        // El marcador se reemplaza en cada actualización: si su burbuja estaba
+        // abierta hay que cerrarla antes de quitarlo, o quedaría flotando con
+        // datos viejos y sin forma de cerrarla. Se vuelve a abrir ya refrescada.
+        val bubbleOpen = vehicleMarker?.isInfoWindowShown == true
+        InfoWindow.closeAllInfoWindowsOn(map)
         map.overlays.removeAll(dynamic)
         dynamic.clear()
         vehicleMarker = null
@@ -469,6 +476,11 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
                 override fun onOpen(item: Any?) {
                     mView.findViewById<TextView>(R.id.tvStateTitle).text =
                         "${TrackerStore.name(this@MainActivity, id)} · ${fmtFull.format(Date(last.deviceTime))}"
+                    mView.findViewById<View>(R.id.btnCloseBubble).setOnClickListener { close() }
+                    mView.findViewById<View>(R.id.btnBubbleRoute).setOnClickListener {
+                        close()
+                        openDirections()
+                    }
                     bindStatus(mView, id)
                 }
 
@@ -481,6 +493,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
         // Debajo de la capa de eventos y de "mi ubicación"
         map.overlays.addAll(0, dynamic)
+        if (bubbleOpen) vehicleMarker?.showInfoWindow()
         map.invalidate()
     }
 
@@ -519,7 +532,20 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     }
 
     // Mantener pulsado sobre el mapa → fijar zona segura
-    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean = false
+    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+        // Tocar fuera del vehículo cierra su burbuja de estado. Si el toque cae
+        // sobre el propio marcador se deja que él la abra o la cierre.
+        val marker = vehicleMarker
+        if (p != null && marker != null) {
+            val anchor = map.projection.toPixels(marker.position, Point())
+            val tap = map.projection.toPixels(p, Point())
+            val dist = hypot((anchor.x - tap.x).toDouble(), (anchor.y - tap.y).toDouble())
+            // Radio en píxeles para cubrir el pin completo, que se ancla abajo.
+            if (dist < 56f * resources.displayMetrics.density) return false
+        }
+        InfoWindow.closeAllInfoWindowsOn(map)
+        return false
+    }
 
     override fun longPressHelper(p: GeoPoint?): Boolean {
         if (p == null) return false
@@ -679,7 +705,25 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         val me = myLocation()
         if (me == null) {
             setupMyLocation()
-            toast("Esperando tu ubicación… vuelve a pulsar «Cómo llegar» en unos segundos")
+            if (!locationEnabled()) {
+                AlertDialog.Builder(this)
+                    .setTitle("Activa la ubicación")
+                    .setMessage(
+                        "Para calcular la ruta necesito la posición del teléfono. " +
+                            "Activa el GPS en los ajustes del sistema y vuelve a pulsar «Cómo llegar»."
+                    )
+                    .setPositiveButton("Abrir Ajustes") { _, _ ->
+                        try {
+                            startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        } catch (_: Exception) {
+                            toast("Abre Ajustes → Ubicación y actívala")
+                        }
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            } else {
+                toast("Esperando tu ubicación… vuelve a pulsar «Cómo llegar» en unos segundos")
+            }
             return
         }
         if (routeLoading) return
@@ -704,6 +748,15 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
                 }
             }
         }.start()
+    }
+
+    /** ¿Hay algún proveedor de ubicación activo en el teléfono? */
+    private fun locationEnabled(): Boolean = try {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
+            lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+    } catch (_: Exception) {
+        false
     }
 
     /** Última posición del teléfono, del overlay o del GPS del sistema. */
@@ -737,6 +790,8 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         durationS: Double,
         direct: Boolean
     ) {
+        // La burbuja de estado taparía la ruta recién calculada.
+        InfoWindow.closeAllInfoWindowsOn(map)
         clearRoute()
         val casing = Polyline().apply {
             setPoints(points)
