@@ -2,6 +2,7 @@ package com.ernesto.mirastreador
 
 import android.content.Context
 import android.view.View
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -28,6 +29,8 @@ object LockHelper {
  */
 open class SecureActivity : AppCompatActivity() {
 
+    private var lockDialog: AlertDialog? = null
+
     override fun onResume() {
         super.onResume()
         checkLock()
@@ -35,7 +38,13 @@ open class SecureActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (!prompting) lastActive = System.currentTimeMillis()
+        if (!prompting && lockDialog?.isShowing != true) lastActive = System.currentTimeMillis()
+    }
+
+    override fun onDestroy() {
+        lockDialog?.dismiss()
+        lockDialog = null
+        super.onDestroy()
     }
 
     override fun onSupportNavigateUp(): Boolean {
@@ -48,6 +57,39 @@ open class SecureActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.elevation = 0f
         supportActionBar?.title = title
+    }
+
+    /**
+     * Si el desbloqueo falla o el usuario lo cancela, la app ya no se cierra:
+     * se queda bloqueada y ofrece reintentar o salir de forma explícita.
+     */
+    private fun showLockDialog(errorCode: Int, errString: CharSequence) {
+        if (isFinishing || isDestroyed || lockDialog?.isShowing == true) return
+        val message = when (errorCode) {
+            BiometricPrompt.ERROR_LOCKOUT ->
+                "Demasiados intentos. Puedes reintentar o desbloquear con el PIN/patrón del teléfono."
+            BiometricPrompt.ERROR_LOCKOUT_PERMANENT ->
+                "El sensor está bloqueado. Desbloquea con el PIN/patrón del teléfono."
+            BiometricPrompt.ERROR_USER_CANCELED,
+            BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+            BiometricPrompt.ERROR_CANCELED ->
+                "La app sigue bloqueada. Pulsa «Reintentar» para desbloquear o «Salir» para cerrarla."
+            else ->
+                "No se pudo desbloquear: $errString\n\nPuedes reintentar o salir."
+        }
+        lockDialog = AlertDialog.Builder(this)
+            .setTitle("Mi Rastreador bloqueado")
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton("Reintentar") { _, _ ->
+                lockDialog = null
+                checkLock()
+            }
+            .setNegativeButton("Salir") { _, _ ->
+                lockDialog = null
+                finishAffinity()
+            }
+            .show()
     }
 
     private fun checkLock() {
@@ -64,14 +106,18 @@ open class SecureActivity : AppCompatActivity() {
                     prompting = false
                     unlocked = true
                     lastActive = System.currentTimeMillis()
+                    lockDialog?.dismiss()
+                    lockDialog = null
                     content.visibility = View.VISIBLE
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     prompting = false
                     unlocked = false
-                    // Cancelado por el sistema (p. ej. al girar la pantalla): se volverá a pedir
-                    if (errorCode != BiometricPrompt.ERROR_CANCELED) finishAffinity()
+                    // Antes se cerraba la app ante cualquier error (incluido cancelar
+                    // o girar la pantalla). Ahora se mantiene bloqueada y se ofrece
+                    // reintentar o salir de forma explícita.
+                    showLockDialog(errorCode, errString)
                 }
             })
         prompt.authenticate(LockHelper.info())

@@ -18,7 +18,7 @@ object SmsSender {
         val phone = TrackerStore.phone(ctx, trackerId)
         if (phone.isBlank()) return "Configura primero el número del rastreador"
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
-            return "Falta el permiso para enviar SMS"
+            return "Falta el permiso de SMS. Actívalo en Ajustes → Aplicaciones → Mi Rastreador → Permisos → SMS"
         return try {
             // El chip «esperando respuesta» solo se activa cuando el sistema confirma
             // que el SMS salió; antes podía quedarse colgado si Fallia el envío.

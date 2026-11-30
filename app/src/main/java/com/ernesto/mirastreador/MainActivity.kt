@@ -9,7 +9,8 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.DashPathEffect
-import android.net.Uri
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -30,6 +31,7 @@ import androidx.core.widget.TextViewCompat
 import com.google.android.material.button.MaterialButton
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
@@ -45,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class MainActivity : SecureActivity(), MapEventsReceiver {
 
@@ -69,6 +72,12 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
     private val dynamic = mutableListOf<Overlay>()
     private var mapSignature = ""
 
+    private val routeOverlays = mutableListOf<Overlay>()
+    private var routeTrackerId: String? = null
+    private var routeLoading = false
+    private var pendingRoute = false
+    private var smsRequestFromMenu = false
+
     private val es = Locale("es")
     private val fmtFull = SimpleDateFormat("dd/MM/yyyy HH:mm", es)
     private val fmtShort = SimpleDateFormat("dd/MM HH:mm", es)
@@ -92,14 +101,29 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
     private val askPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-            if (res[Manifest.permission.RECEIVE_SMS] == false || res[Manifest.permission.SEND_SMS] == false) {
-                if (TrackerStore.webOn(this)) {
-                    toast("Seguimiento web activo: funciona sin SMS. Los comandos por SMS quedan desactivados.")
+            val smsAsked = res.keys.any {
+                it == Manifest.permission.SEND_SMS || it == Manifest.permission.RECEIVE_SMS
+            }
+            val smsDenied = smsAsked && res.values.any { !it }
+            if (smsDenied) {
+                if (smsRequestFromMenu || !TrackerStore.webOn(this)) {
+                    // Android ya no muestra el diálogo tras varias negativas o en
+                    // APK instalados fuera de Play: se explica cómo activarlo.
+                    SmsPermission.help(this)
                 } else {
-                    toast("Sin permiso de SMS no hay comandos ni alarmas. Activa el seguimiento web en Ajustes para trabajar sin SMS.")
+                    toast("Seguimiento web activo: funciona sin SMS. Los comandos por SMS quedan desactivados.")
                 }
             }
-            if (hasLocation()) setupMyLocation()
+            smsRequestFromMenu = false
+            if (hasLocation()) {
+                setupMyLocation()
+                if (pendingRoute) {
+                    pendingRoute = false
+                    openDirections()
+                }
+            } else {
+                pendingRoute = false
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -214,8 +238,14 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
                 R.id.menu_icon -> chooseVehicleIcon()
                 R.id.menu_raw -> showRawPanel()
                 R.id.menu_sms -> {
-                    if (hasSms()) toast("Los comandos por SMS ya están activos")
-                    else askPermissions.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
+                    if (hasSms()) {
+                        toast("Los comandos por SMS ya están activos")
+                    } else {
+                        smsRequestFromMenu = true
+                        askPermissions.launch(
+                            arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
+                        )
+                    }
                 }
                 R.id.menu_fence -> showFenceMenu()
                 R.id.menu_settings -> startActivity(Intent(this, SettingsActivity::class.java))
@@ -395,6 +425,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
     private fun refreshMap(center: Boolean) {
         val id = TrackerStore.currentId(this)
+        if (routeTrackerId != null && routeTrackerId != id) clearRoute()
         val history = TrackerStore.history(this, id)
         val last = history.lastOrNull()
         val fences = TrackerStore.fences(this, id)
@@ -619,20 +650,155 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
         when {
             err == null -> toast("Solicitud enviada. La posición aparecerá sola al llegar la respuesta.")
             TrackerStore.phone(this).isBlank() -> startActivity(Intent(this, SettingsActivity::class.java))
+            !SmsPermission.canSend(this) -> {
+                toast(err)
+                smsRequestFromMenu = true
+                askPermissions.launch(
+                    arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
+                )
+            }
             else -> { toast(err); requestNeededPermissions() }
         }
         refreshText()
     }
 
+    /**
+     * Calcula la ruta desde el teléfono hasta el rastreador y la dibuja en este
+     * mapa. Si OSRM no responde, se muestra una línea directa como referencia.
+     */
     private fun openDirections() {
-        val last = TrackerStore.history(this).lastOrNull() ?: return toast("Aún no hay ninguna posición")
-        val label = Uri.encode(TrackerStore.name(this))
-        val uri = Uri.parse(String.format(Locale.US, "geo:0,0?q=%.6f,%.6f(%s)", last.lat, last.lon, label))
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
-        } catch (_: Exception) {
-            toast("No hay una app de mapas instalada")
+        val id = TrackerStore.currentId(this)
+        val last = TrackerStore.history(this, id).lastOrNull()
+            ?: return toast("Aún no hay ninguna posición del rastreador")
+        if (!hasLocation()) {
+            pendingRoute = true
+            requestNeededPermissions()
+            toast("Activa la ubicación del teléfono para calcular la ruta")
+            return
         }
+        val me = myLocation()
+        if (me == null) {
+            setupMyLocation()
+            toast("Esperando tu ubicación… vuelve a pulsar «Cómo llegar» en unos segundos")
+            return
+        }
+        if (routeLoading) return
+        routeLoading = true
+        toast("Calculando ruta…")
+        Thread {
+            val route = RouteProvider.fetch(me.first, me.second, last.lat, last.lon)
+            runOnUiThread {
+                routeLoading = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (route != null) {
+                    drawRoute(id, me.first, me.second, last, route.points,
+                        route.distanceM, route.durationS, direct = false)
+                } else {
+                    val straight = listOf(
+                        GeoPoint(me.first, me.second),
+                        GeoPoint(last.lat, last.lon)
+                    )
+                    drawRoute(id, me.first, me.second, last, straight,
+                        GeoUtils.distance(me.first, me.second, last.lat, last.lon).toDouble(),
+                        0.0, direct = true)
+                }
+            }
+        }.start()
+    }
+
+    /** Última posición del teléfono, del overlay o del GPS del sistema. */
+    private fun myLocation(): Pair<Double, Double>? {
+        meOverlay?.myLocation?.let { return it.latitude to it.longitude }
+        if (!hasLocation()) return null
+        return try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+            var best: Location? = null
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { provider ->
+                val loc = try {
+                    lm.getLastKnownLocation(provider)
+                } catch (_: SecurityException) {
+                    null
+                }
+                if (loc != null && (best == null || loc.time > (best?.time ?: 0L))) best = loc
+            }
+            best?.let { it.latitude to it.longitude }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun drawRoute(
+        id: String,
+        fromLat: Double,
+        fromLon: Double,
+        to: Position,
+        points: List<GeoPoint>,
+        distanceM: Double,
+        durationS: Double,
+        direct: Boolean
+    ) {
+        clearRoute()
+        val casing = Polyline().apply {
+            setPoints(points)
+            outlinePaint.color = Color.WHITE
+            outlinePaint.strokeWidth = 22f
+            outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+        }
+        val line = Polyline().apply {
+            setPoints(points)
+            outlinePaint.color = Color.parseColor("#1F4FB0")
+            outlinePaint.strokeWidth = 12f
+            outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+        }
+        val start = Marker(map).apply {
+            position = GeoPoint(fromLat, fromLon)
+            setIcon(ContextCompat.getDrawable(this@MainActivity, R.drawable.dot_me))
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            title = "Tu posición"
+        }
+        val end = Marker(map).apply {
+            position = GeoPoint(to.lat, to.lon)
+            val icon = TrackerStore.vehicleIcon(this@MainActivity, id)
+            setIcon(ContextCompat.getDrawable(this@MainActivity, pinVehicleIcon(icon)))
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            title = TrackerStore.name(this@MainActivity, id)
+        }
+        routeOverlays += casing
+        routeOverlays += line
+        routeOverlays += start
+        routeOverlays += end
+        map.overlays.addAll(routeOverlays)
+        routeTrackerId = id
+        map.invalidate()
+        map.post {
+            if (points.size > 1) {
+                map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), true, 90)
+            }
+        }
+        val km = distanceM / 1000.0
+        val detail = if (direct) {
+            String.format(Locale.US,
+                "%.1f km en línea recta. No se pudo calcular la ruta por carretera (sin conexión con el servicio de rutas).",
+                km)
+        } else {
+            val minutes = (durationS / 60.0).roundToInt().coerceAtLeast(1)
+            String.format(Locale.US, "%.1f km · %d min aprox. Ruta por carretera (OpenStreetMap).", km, minutes)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ruta hasta ${TrackerStore.name(this, id)}")
+            .setMessage(detail)
+            .setPositiveButton("Ver en el mapa", null)
+            .setNeutralButton("Quitar ruta") { _, _ -> clearRoute() }
+            .show()
+    }
+
+    private fun clearRoute() {
+        if (routeOverlays.isNotEmpty()) {
+            map.overlays.removeAll(routeOverlays)
+            routeOverlays.clear()
+            map.invalidate()
+        }
+        routeTrackerId = null
     }
 
     private fun centerVehicle() {
@@ -801,9 +967,7 @@ class MainActivity : SecureActivity(), MapEventsReceiver {
 
     // ---------- Permisos ----------
 
-    private fun hasSms(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+    private fun hasSms(): Boolean = SmsPermission.granted(this)
 
     private fun hasLocation(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||

@@ -108,7 +108,13 @@ class CommandsActivity : SecureActivity() {
 
     private fun send(text: String) {
         val err = SmsSender.send(this, text)
-        Toast.makeText(this, err ?: "Enviado: $text", Toast.LENGTH_LONG).show()
+        if (err == null) {
+            Toast.makeText(this, "Enviado: $text", Toast.LENGTH_LONG).show()
+        } else if (!SmsPermission.canSend(this)) {
+            SmsPermission.help(this)
+        } else {
+            Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+        }
         showReply()
     }
 
