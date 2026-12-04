@@ -74,7 +74,7 @@ class CommandsActivity : SecureActivity() {
             title.setTextColor(ContextCompat.getColor(this, if (cmd.danger) R.color.danger else R.color.ink))
 
             val sms = TextView(this)
-            sms.text = Commands.text(this, cmd.id)
+            sms.text = Commands.preview(this, cmd)
             sms.textSize = 13f
             sms.typeface = android.graphics.Typeface.MONOSPACE
             sms.setTextColor(ContextCompat.getColor(this, R.color.muted))
@@ -91,8 +91,37 @@ class CommandsActivity : SecureActivity() {
         }
     }
 
+    private fun needsArg(cmd: TrackerCommand): Boolean =
+        Commands.template(this, cmd.id).contains("{arg}")
+
     private fun confirmSend(cmd: TrackerCommand) {
-        val text = Commands.text(this, cmd.id)
+        if (needsArg(cmd)) askArg(cmd) else confirmSend(cmd, null)
+    }
+
+    private fun askArg(cmd: TrackerCommand) {
+        val hint = cmd.argHint ?: "Dato del comando"
+        val input = EditText(this)
+        input.setText(cmd.argDefault)
+        input.hint = hint
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        AlertDialog.Builder(this)
+            .setTitle(cmd.label)
+            .setMessage("${cmd.help}\n\nEscribe ${hint.lowercase()}.")
+            .setView(padded(input))
+            .setPositiveButton("Continuar") { _, _ ->
+                val arg = input.text.toString().trim()
+                if (arg.isEmpty()) {
+                    Toast.makeText(this, "Falta el dato: $hint", Toast.LENGTH_LONG).show()
+                } else {
+                    confirmSend(cmd, arg)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmSend(cmd: TrackerCommand, arg: String?) {
+        val text = Commands.text(this, cmd.id, arg = arg)
         val msg = StringBuilder()
         if (cmd.help.isNotBlank()) msg.append(cmd.help).append("\n\n")
         msg.append("Se enviará este SMS a ${TrackerStore.name(this)}:\n\n").append(text)
@@ -123,7 +152,7 @@ class CommandsActivity : SecureActivity() {
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         AlertDialog.Builder(this)
             .setTitle("Editar: ${cmd.label}")
-            .setMessage("Escribe el comando tal como lo pide el manual de tu rastreador. {p} se sustituye por la contraseña.\n\nPredeterminado: ${cmd.template}")
+            .setMessage("Escribe el comando tal como lo pide el manual de tu rastreador. {p} se sustituye por la contraseña y {arg} por el dato que escribas al enviarlo.\n\nPredeterminado: ${cmd.template}")
             .setView(padded(input))
             .setPositiveButton("Guardar") { _, _ ->
                 TrackerStore.setCommandTemplate(this, cmd.id, input.text.toString())
@@ -139,7 +168,7 @@ class CommandsActivity : SecureActivity() {
 
     private fun customDialog() {
         val input = EditText(this)
-        input.hint = "p. ej. smslink{p}"
+        input.hint = "p. ej. acc {p}"
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         AlertDialog.Builder(this)
             .setTitle("Comando personalizado")

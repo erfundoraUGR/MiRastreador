@@ -15,7 +15,7 @@
         <TextView
             style="@style/CardHint"
             android:layout_marginTop="0dp"
-            android:text="Toca un comando para enviarlo (siempre se pide confirmación). Si alguno no funciona con tu modelo, mantenlo pulsado para editarlo según el manual." />
+            android:text="Toca un comando para enviarlo (siempre se pide confirmación). Los que muestran un dato entre corchetes te lo pedirán antes de enviar. Si alguno no funciona con tu modelo, mantenlo pulsado para editarlo según el manual." />
 
         <LinearLayout style="@style/Card">
 
